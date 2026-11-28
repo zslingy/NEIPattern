@@ -57,7 +57,7 @@ public abstract class NeiPatternEncodeMixin {
     }
 
     /** {@code GuiRecipe#handleTooltip(GuiContainer, int, int, List)} */
-    @Inject(method = "handleTooltip", at = @At("RETURN"))
+    @Inject(method = "handleTooltip", at = @At("RETURN"), cancellable = true)
     private void neipattern$encodeTooltip(GuiContainer window, int mouseX, int mouseY, List<String> currenttip,
         CallbackInfoReturnable<List<String>> cir) {
         cir.setReturnValue(NeiEncodeButtons.tooltip(neipattern$gui(), handlerInfo, cir.getReturnValue()));
