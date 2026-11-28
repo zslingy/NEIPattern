@@ -5,8 +5,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.FontRenderer;
-import net.minecraft.client.gui.Gui;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.util.ChatComponentTranslation;
@@ -20,28 +18,38 @@ import org.lwjgl.opengl.GL11;
 import com.yg.neipattern.Config;
 import com.yg.neipattern.recipe.EncodeRecipe;
 
+import codechicken.nei.NEIClientConfig;
 import codechicken.nei.recipe.GuiRecipe;
+import codechicken.nei.recipe.HandlerInfo;
 import codechicken.nei.recipe.IRecipeHandler;
 
 /**
  * The encode button drawn on every NEI recipe page.
  *
  * <p>
- * One button per visible recipe, at the top right of that recipe's own area. Hover and hit testing use NEI's own
- * recipe-relative mouse position, so the button follows scrolling, paging and per-handler page sizes without reading a
- * single GUI offset.
+ * One button per visible recipe, stacked directly above NEI's own overlay and favourite buttons so it reads as part of
+ * NEI instead of floating in the recipe. The anchor is computed the way {@code RecipeWidget} places those two buttons:
+ * the column is always 154 px into the page, and each button occupies 12 px plus a 1 px gap.
+ * </p>
+ *
+ * <p>
+ * The button is blue when the player's network already holds a pattern for that recipe. That answer comes from the
+ * server, so hovering changes nothing but the tooltip: the colour means one thing only.
  * </p>
  */
 public final class NeiEncodeButtons {
 
     public static final int SIZE = 12;
-    private static final int MARGIN = 1;
+    /** NEI's button column, relative to the recipe page origin. */
+    private static final int ANCHOR_X = 166 - SIZE;
+    /** NEI stacks its two buttons from the page bottom upwards, 13 px apart. */
+    private static final int STACK_STEP = 13;
     private static final ResourceLocation TEXTURE = new ResourceLocation(
         "neipattern",
         "textures/gui/encode_button.png");
-    private static final ResourceLocation HOVERED = new ResourceLocation(
+    private static final ResourceLocation PRESENT = new ResourceLocation(
         "neipattern",
-        "textures/gui/encode_button_hovered.png");
+        "textures/gui/encode_button_present.png");
     /** A single click can produce two packets' worth of work; ignore the second one. */
     private static final long CLICK_COOLDOWN_MILLIS = 400L;
 
@@ -49,24 +57,27 @@ public final class NeiEncodeButtons {
 
     private NeiEncodeButtons() {}
 
-    public static void draw(GuiRecipe<?> gui, int pageWidth) {
+    public static void draw(GuiRecipe<?> gui, HandlerInfo info) {
         if (!Config.neiEncodeButton || gui == null) return;
         IRecipeHandler handler = gui.getHandler();
         if (handler == null) return;
-        int hovered = hit(gui, pageWidth);
+        int anchorY = anchorY(info);
+        int hovered = hit(gui, anchorY);
         for (int index : indices(gui)) {
             if (!NeiRecipeReader.hasRecipe(handler, index)) continue;
             Point origin = gui.getRecipePosition(index);
             if (origin == null || origin.x == 0 && origin.y == 0) continue;
-            drawButton(origin.x + offsetX(pageWidth), origin.y + MARGIN, index == hovered);
+            long signature = RecipeSignatures.of(gui, index);
+            boolean present = NeiEncodeClient.present(signature);
+            if (!present) NeiEncodeClient.want(signature);
+            drawButton(origin.x + ANCHOR_X, origin.y + anchorY, present);
         }
-        if (hovered >= 0) drawTooltip(gui, hovered);
     }
 
     /** Returns true when the click was this button's, so NEI never sees it. */
-    public static boolean click(GuiRecipe<?> gui, int pageWidth) {
+    public static boolean click(GuiRecipe<?> gui, HandlerInfo info) {
         if (!Config.neiEncodeButton || gui == null) return false;
-        int index = hit(gui, pageWidth);
+        int index = hit(gui, anchorY(info));
         if (index < 0) return false;
         long now = System.currentTimeMillis();
         if (now - lastClickAt < CLICK_COOLDOWN_MILLIS) return true;
@@ -82,11 +93,53 @@ public final class NeiEncodeButtons {
             message("chat.neipattern.encode.failed", EnumChatFormatting.RED);
             return true;
         }
-        NeiEncodeClient.send(draft, Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT));
+        NeiEncodeClient.send(
+            draft,
+            Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT),
+            RecipeSignatures.of(gui, index));
         return true;
     }
 
-    private static int hit(GuiRecipe<?> gui, int pageWidth) {
+    /**
+     * Adds this button's lines to NEI's own tooltip.
+     *
+     * <p>
+     * NEI draws the tooltip after the recipe page, so a tooltip painted during the foreground pass is always covered.
+     * Appending to NEI's list puts the lines inside the tooltip NEI draws last, which also keeps them readable when a
+     * recipe ingredient sits under the button.
+     * </p>
+     */
+    public static List<String> tooltip(GuiRecipe<?> gui, HandlerInfo info, List<String> lines) {
+        if (!Config.neiEncodeButton || gui == null) return lines;
+        int index = hit(gui, anchorY(info));
+        if (index < 0) return lines;
+        List<String> result = lines == null ? new ArrayList<String>() : lines;
+        result.add(EnumChatFormatting.AQUA + translate("nei.neipattern.encode.tooltip"));
+        result.add(EnumChatFormatting.GRAY + translate("nei.neipattern.encode.tooltip.shift"));
+        if (NeiEncodeClient.present(RecipeSignatures.of(gui, index)))
+            result.add(EnumChatFormatting.GREEN + translate("nei.neipattern.encode.tooltip.present"));
+        return result;
+    }
+
+    /** Same stacking NEI uses for its overlay and favourite buttons, one step higher. */
+    static int anchorY(HandlerInfo info) {
+        if (info == null) return 1;
+        int bottom = info.getHeight() + info.getYShift() - 18;
+        int y = bottom;
+        if (info.getShowOverlayButton()) y -= STACK_STEP;
+        if (favoritesEnabled() && info.getShowFavoritesButton()) y -= STACK_STEP;
+        return Math.max(1, y);
+    }
+
+    private static boolean favoritesEnabled() {
+        try {
+            return NEIClientConfig.favoritesEnabled();
+        } catch (RuntimeException | LinkageError unavailable) {
+            return true;
+        }
+    }
+
+    private static int hit(GuiRecipe<?> gui, int anchorY) {
         IRecipeHandler handler = gui.getHandler();
         if (handler == null) return -1;
         for (int index : indices(gui)) {
@@ -95,8 +148,8 @@ public final class NeiEncodeButtons {
             if (origin == null || origin.x == 0 && origin.y == 0) continue;
             Point mouse = gui.getRecipeMousePosition(index);
             if (mouse == null) continue;
-            int x = offsetX(pageWidth), y = MARGIN;
-            if (mouse.x >= x && mouse.x < x + SIZE && mouse.y >= y && mouse.y < y + SIZE) return index;
+            if (mouse.x >= ANCHOR_X && mouse.x < ANCHOR_X + SIZE && mouse.y >= anchorY && mouse.y < anchorY + SIZE)
+                return index;
         }
         return -1;
     }
@@ -111,14 +164,10 @@ public final class NeiEncodeButtons {
         }
     }
 
-    private static int offsetX(int pageWidth) {
-        return Math.max(0, pageWidth - SIZE - MARGIN);
-    }
-
-    private static void drawButton(int x, int y, boolean hovered) {
+    private static void drawButton(int x, int y, boolean present) {
         Minecraft.getMinecraft()
             .getTextureManager()
-            .bindTexture(hovered ? HOVERED : TEXTURE);
+            .bindTexture(present ? PRESENT : TEXTURE);
         // The vanilla blit maps coordinates onto a 256x256 sheet; this icon is 12x12, so it is drawn with its own UVs.
         GL11.glEnable(GL11.GL_TEXTURE_2D);
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
@@ -133,22 +182,8 @@ public final class NeiEncodeButtons {
         tessellator.draw();
     }
 
-    private static void drawTooltip(GuiRecipe<?> gui, int index) {
-        Point origin = gui.getRecipePosition(index);
-        Point mouse = gui.getRecipeMousePosition(index);
-        if (origin == null || mouse == null) return;
-        List<String> lines = new ArrayList<>();
-        lines.add(StatCollector.translateToLocal("nei.neipattern.encode.tooltip"));
-        lines.add(StatCollector.translateToLocal("nei.neipattern.encode.tooltip.shift"));
-        FontRenderer font = Minecraft.getMinecraft().fontRenderer;
-        int width = 0;
-        for (String line : lines) width = Math.max(width, font.getStringWidth(line));
-        int x = origin.x + mouse.x + 8, y = origin.y + mouse.y + 4;
-        Gui.drawRect(x, y, x + width + 6, y + lines.size() * 10 + 4, 0xF0100010);
-        Gui.drawRect(x, y, x + width + 6, y + 1, 0xFF505000);
-        GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-        for (int line = 0; line < lines.size(); line++)
-            font.drawStringWithShadow(lines.get(line), x + 3, y + 3 + line * 10, line == 0 ? 0x55FFFF : 0xAAAAAA);
+    private static String translate(String key) {
+        return StatCollector.translateToLocal(key);
     }
 
     private static void message(String key, EnumChatFormatting colour) {

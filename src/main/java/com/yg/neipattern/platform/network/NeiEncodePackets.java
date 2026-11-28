@@ -7,6 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.entity.player.EntityPlayerMP;
 
 import com.yg.neipattern.platform.ae2.encode.NeiEncodeService;
+import com.yg.neipattern.platform.ae2.encode.PatternPresence;
 import com.yg.neipattern.recipe.EncodeRecipe;
 
 import cpw.mods.fml.common.network.ByteBufUtils;
@@ -35,6 +36,9 @@ public final class NeiEncodePackets {
 
     public static final byte STATUS_ENCODED = 0, STATUS_UPLOADED = 1, STATUS_ERROR = 2;
 
+    /** Signatures asked about in one presence query; a recipe page never shows more at once. */
+    public static final int MAX_SIGNATURES = 16;
+
     private static final SimpleNetworkWrapper CHANNEL = NetworkRegistry.INSTANCE.newSimpleChannel("neipattern_encode");
     private static final Map<UUID, Partial> PARTIALS = new ConcurrentHashMap<>();
     private static boolean registered;
@@ -47,6 +51,8 @@ public final class NeiEncodePackets {
         registered = true;
         CHANNEL.registerMessage(RequestHandler.class, Request.class, 0, Side.SERVER);
         CHANNEL.registerMessage(ResultHandler.class, Result.class, 1, Side.CLIENT);
+        CHANNEL.registerMessage(PresenceQueryHandler.class, PresenceQuery.class, 2, Side.SERVER);
+        CHANNEL.registerMessage(PresenceReplyHandler.class, PresenceReply.class, 3, Side.CLIENT);
     }
 
     public static int nextSequence() {
@@ -64,10 +70,12 @@ public final class NeiEncodePackets {
     /** Clears an unfinished request, e.g. when the player leaves. */
     public static void forget(UUID player) {
         PARTIALS.remove(player);
+        PresenceQueryHandler.forget(player);
     }
 
     public static void clear() {
         PARTIALS.clear();
+        PresenceQueryHandler.clear();
     }
 
     public static final class Request implements IMessage {
@@ -219,6 +227,113 @@ public final class NeiEncodePackets {
         @Override
         public IMessage onMessage(Result message, MessageContext context) {
             com.yg.neipattern.platform.nei.encode.NeiEncodeClient.result(message);
+            return null;
+        }
+    }
+
+    public static void presenceQuery(PresenceQuery message) {
+        CHANNEL.sendToServer(message);
+    }
+
+    public static void presenceReply(EntityPlayerMP player, PresenceReply message) {
+        CHANNEL.sendTo(message, player);
+    }
+
+    /** Asks which of up to {@link #MAX_SIGNATURES} recipes the player's network already holds a pattern for. */
+    public static final class PresenceQuery implements IMessage {
+
+        public int sequence;
+        public long[] signatures = new long[0];
+
+        public PresenceQuery() {}
+
+        @Override
+        public void fromBytes(ByteBuf buf) {
+            sequence = buf.readInt();
+            int count = buf.readUnsignedByte();
+            if (count > MAX_SIGNATURES) throw new IllegalArgumentException("Too many signatures: " + count);
+            signatures = new long[count];
+            for (int index = 0; index < count; index++) signatures[index] = buf.readLong();
+        }
+
+        @Override
+        public void toBytes(ByteBuf buf) {
+            buf.writeInt(sequence);
+            int count = signatures == null ? 0 : Math.min(signatures.length, MAX_SIGNATURES);
+            buf.writeByte(count);
+            for (int index = 0; index < count; index++) buf.writeLong(signatures[index]);
+        }
+    }
+
+    /** The answer, one flag per asked signature, in the same order. */
+    public static final class PresenceReply implements IMessage {
+
+        public int sequence;
+        public boolean[] present = new boolean[0];
+
+        public PresenceReply() {}
+
+        @Override
+        public void fromBytes(ByteBuf buf) {
+            sequence = buf.readInt();
+            int count = buf.readUnsignedByte();
+            if (count > MAX_SIGNATURES) throw new IllegalArgumentException("Too many presence flags: " + count);
+            present = new boolean[count];
+            for (int index = 0; index < count; index++) present[index] = buf.readBoolean();
+        }
+
+        @Override
+        public void toBytes(ByteBuf buf) {
+            buf.writeInt(sequence);
+            int count = present == null ? 0 : Math.min(present.length, MAX_SIGNATURES);
+            buf.writeByte(count);
+            for (int index = 0; index < count; index++) buf.writeBoolean(present[index]);
+        }
+    }
+
+    public static final class PresenceQueryHandler implements IMessageHandler<PresenceQuery, IMessage> {
+
+        /** Two answers per second and player is plenty for a colour hint. */
+        private static final long MIN_GAP_TICKS = 10L;
+        private static final Map<UUID, Long> LAST_QUERY = new ConcurrentHashMap<>();
+
+        @Override
+        public IMessage onMessage(PresenceQuery message, MessageContext context) {
+            final EntityPlayerMP player = context.getServerHandler().playerEntity;
+            if (player == null) return null;
+            final int sequence = message.sequence;
+            final long[] signatures = message.signatures == null ? new long[0] : message.signatures.clone();
+            // Reading the grid runs on the server thread: a network is not safe to inspect from the netty thread.
+            ServerTasks.captureSession()
+                .execute(() -> answer(player, sequence, signatures));
+            return null;
+        }
+
+        private static void answer(EntityPlayerMP player, int sequence, long[] signatures) {
+            long now = player.worldObj == null ? 0L : player.worldObj.getTotalWorldTime();
+            Long last = LAST_QUERY.get(player.getUniqueID());
+            if (last != null && now - last < MIN_GAP_TICKS) return;
+            LAST_QUERY.put(player.getUniqueID(), now);
+            PresenceReply reply = new PresenceReply();
+            reply.sequence = sequence;
+            reply.present = PatternPresence.check(player, signatures);
+            presenceReply(player, reply);
+        }
+
+        public static void forget(UUID player) {
+            LAST_QUERY.remove(player);
+        }
+
+        public static void clear() {
+            LAST_QUERY.clear();
+        }
+    }
+
+    public static final class PresenceReplyHandler implements IMessageHandler<PresenceReply, IMessage> {
+
+        @Override
+        public IMessage onMessage(PresenceReply message, MessageContext context) {
+            com.yg.neipattern.platform.nei.encode.NeiEncodeClient.presence(message);
             return null;
         }
     }

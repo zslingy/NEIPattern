@@ -199,11 +199,12 @@ gui.neipattern.pattern_upload.manager.expand_tip=Left-click: expand / collapse. 
 
 nei.neipattern.encode.tooltip=Click: encode this recipe into a pattern
 nei.neipattern.encode.tooltip.shift=Shift+click: encode and upload it to a matching pattern provider
+nei.neipattern.encode.tooltip.present=Your network already holds this pattern
 chat.neipattern.encode.encoded=Pattern encoded.
 chat.neipattern.encode.dropped=Inventory full; the pattern was dropped at your feet.
 chat.neipattern.encode.uploaded=Pattern uploaded to %s (%s, %s, %s).
 chat.neipattern.encode.no_blank=No blank pattern available: the terminal slot, your inventory and the ME network are all empty.
-chat.neipattern.encode.no_network=No ME network available; open an AE terminal to upload a pattern.
+chat.neipattern.encode.no_network=No ME network available; carry a bound wireless terminal or open an AE terminal.
 chat.neipattern.encode.no_permission=You may not build on that network.
 chat.neipattern.encode.failed=This recipe cannot be encoded into a pattern.
 chat.neipattern.encode.busy=Too many encode requests; wait a moment.

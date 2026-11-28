@@ -1,8 +1,13 @@
 package com.yg.neipattern.platform.nei.encode;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 import net.minecraft.client.Minecraft;
@@ -15,6 +20,7 @@ import net.minecraft.util.StatCollector;
 
 import com.yg.neipattern.platform.network.NeiEncodePackets;
 import com.yg.neipattern.recipe.EncodeRecipe;
+import com.yg.neipattern.recipe.PatternSignature;
 
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent;
@@ -23,6 +29,20 @@ import cpw.mods.fml.common.gameevent.TickEvent;
 public final class NeiEncodeClient {
 
     private static final Queue<NeiEncodePackets.Result> RESULTS = new ConcurrentLinkedQueue<>();
+    private static final Queue<NeiEncodePackets.PresenceReply> PRESENCE_REPLIES = new ConcurrentLinkedQueue<>();
+
+    /** Answer per signature; only the client thread writes it, the draw pass reads it. */
+    private static final Map<Long, Boolean> PRESENCE = new ConcurrentHashMap<>();
+    /** Recipes on screen whose answer is still unknown, in the order they were first seen. */
+    private static final Set<Long> WANTED = new LinkedHashSet<>();
+    private static final Map<Integer, long[]> PENDING = new HashMap<>();
+
+    /** At most two presence questions per second: this is a colour hint, not a data feed. */
+    private static final long QUERY_INTERVAL_MILLIS = 500L;
+
+    private static long lastQueryAt;
+    private static int querySequence;
+    private static long lastSentSignature = PatternSignature.NONE;
 
     private NeiEncodeClient() {}
 
@@ -34,7 +54,12 @@ public final class NeiEncodeClient {
     private static final NeiEncodeClient HOLDER = new NeiEncodeClient();
 
     public static void send(EncodeRecipe recipe, boolean upload) {
+        send(recipe, upload, PatternSignature.NONE);
+    }
+
+    public static void send(EncodeRecipe recipe, boolean upload, long signature) {
         if (recipe == null) return;
+        lastSentSignature = signature;
         List<int[]> slices = slices(recipe);
         int sequence = NeiEncodePackets.nextSequence();
         for (int part = 0; part < slices.size(); part++) {
@@ -88,14 +113,70 @@ public final class NeiEncodeClient {
         RESULTS.add(message);
     }
 
+    /** Network thread: the presence answer is applied on the client thread. */
+    public static void presence(NeiEncodePackets.PresenceReply message) {
+        if (message != null) PRESENCE_REPLIES.add(message);
+    }
+
+    /** True only when the server confirmed the pattern; an unknown recipe draws as a plain button. */
+    public static boolean present(long signature) {
+        return signature != PatternSignature.NONE && Boolean.TRUE.equals(PRESENCE.get(signature));
+    }
+
+    /** Marks a recipe as worth asking about; the tick below batches the question. */
+    public static void want(long signature) {
+        if (signature == PatternSignature.NONE) return;
+        if (PRESENCE.containsKey(signature)) return;
+        WANTED.add(signature);
+    }
+
+    private static void drainPresence() {
+        NeiEncodePackets.PresenceReply reply;
+        while ((reply = PRESENCE_REPLIES.poll()) != null) {
+            long[] asked = PENDING.remove(reply.sequence);
+            if (asked == null) continue;
+            boolean[] present = reply.present;
+            int count = Math.min(asked.length, present == null ? 0 : present.length);
+            for (int index = 0; index < count; index++) PRESENCE.put(asked[index], present[index]);
+        }
+    }
+
+    private static void askPresence() {
+        if (WANTED.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        if (now - lastQueryAt < QUERY_INTERVAL_MILLIS) return;
+        lastQueryAt = now;
+        int count = Math.min(WANTED.size(), NeiEncodePackets.MAX_SIGNATURES);
+        long[] signatures = new long[count];
+        int index = 0;
+        for (Long signature : new ArrayList<>(WANTED)) {
+            if (index >= count) break;
+            signatures[index++] = signature;
+            WANTED.remove(signature);
+        }
+        NeiEncodePackets.PresenceQuery query = new NeiEncodePackets.PresenceQuery();
+        query.sequence = ++querySequence;
+        query.signatures = signatures;
+        PENDING.put(query.sequence, signatures);
+        // A dropped answer must not leave a recipe permanently unknown.
+        if (PENDING.size() > 32) PENDING.clear();
+        NeiEncodePackets.presenceQuery(query);
+    }
+
     @SubscribeEvent
     public void clientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
+        drainPresence();
+        askPresence();
         if (RESULTS.isEmpty()) return;
         EntityPlayer player = Minecraft.getMinecraft().thePlayer;
         NeiEncodePackets.Result message;
         while ((message = RESULTS.poll()) != null) {
             if (player == null) continue;
+            if (message.status != NeiEncodePackets.STATUS_ERROR && lastSentSignature != PatternSignature.NONE) {
+                // The pattern is in the network now, so the next redraw of that page can turn blue without asking.
+                PRESENCE.put(lastSentSignature, Boolean.TRUE);
+            }
             player.addChatMessage(describe(message));
         }
     }

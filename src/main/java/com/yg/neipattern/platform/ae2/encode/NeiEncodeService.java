@@ -14,12 +14,8 @@ import com.yg.neipattern.recipe.EncodeRecipe;
 
 import appeng.api.config.SecurityPermissions;
 import appeng.api.networking.IGrid;
-import appeng.api.networking.IGridNode;
 import appeng.api.networking.security.BaseActionSource;
-import appeng.api.networking.security.IActionHost;
 import appeng.api.networking.security.ISecurityGrid;
-import appeng.api.networking.security.PlayerSource;
-import appeng.container.AEBaseContainer;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.PlayerEvent;
 
@@ -57,21 +53,19 @@ public final class NeiEncodeService {
             reply(player, sequence, NeiEncodePackets.STATUS_ERROR, ERROR_BAD_RECIPE);
             return;
         }
-        AEBaseContainer container = player.openContainer instanceof AEBaseContainer
-            ? (AEBaseContainer) player.openContainer
-            : null;
-        IActionHost host = host(container);
-        IGrid grid = grid(host);
+        EncodeNetworks.Access access = EncodeNetworks.of(player);
+        IGrid grid = access.grid;
         if (!permitted(player, grid)) {
             reply(player, sequence, NeiEncodePackets.STATUS_ERROR, ERROR_NO_PERMISSION);
             return;
         }
-        BaseActionSource source = new PlayerSource(player, host);
+        BaseActionSource source = access.source;
         PatternEncoder.Result encoded = PatternEncoder.encode(player, draft, grid, source);
         if (!encoded.succeeded()) {
             reply(player, sequence, NeiEncodePackets.STATUS_ERROR, encoded.error);
             return;
         }
+        PatternPresence.invalidate(player);
         if (!upload) {
             String extra = hand(player, encoded.pattern);
             reply(player, sequence, NeiEncodePackets.STATUS_ENCODED, "chat.neipattern.encode.encoded");
@@ -131,26 +125,6 @@ public final class NeiEncodeService {
         player.addChatMessage(message);
     }
 
-    private static IActionHost host(AEBaseContainer container) {
-        if (container == null) return null;
-        try {
-            Object target = container.getTarget();
-            return target instanceof IActionHost ? (IActionHost) target : null;
-        } catch (RuntimeException unavailable) {
-            return null;
-        }
-    }
-
-    private static IGrid grid(IActionHost host) {
-        if (host == null) return null;
-        try {
-            IGridNode node = host.getActionableNode();
-            return node == null || !node.isActive() ? null : node.getGrid();
-        } catch (RuntimeException offline) {
-            return null;
-        }
-    }
-
     /** A network the player may not build on is never written to. A missing network only limits uploading. */
     private static boolean permitted(EntityPlayerMP player, IGrid grid) {
         if (grid == null) return true;
@@ -186,12 +160,14 @@ public final class NeiEncodeService {
         if (player == null) return;
         SEQUENCES.remove(player.getUniqueID());
         LIMITS.remove(player.getUniqueID());
+        PatternPresence.forget(player);
         NeiEncodePackets.forget(player.getUniqueID());
     }
 
     public static void clear() {
         SEQUENCES.clear();
         LIMITS.clear();
+        PatternPresence.clear();
         NeiEncodePackets.clear();
     }
 
