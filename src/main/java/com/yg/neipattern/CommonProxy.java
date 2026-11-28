@@ -1,6 +1,8 @@
 package com.yg.neipattern;
 
+import com.yg.neipattern.platform.ae2.encode.NeiEncodeService;
 import com.yg.neipattern.platform.ae2.upload.PatternUploadService;
+import com.yg.neipattern.platform.network.NeiEncodePackets;
 import com.yg.neipattern.platform.network.PatternUploadPackets;
 
 import cpw.mods.fml.common.FMLCommonHandler;
@@ -15,9 +17,13 @@ public class CommonProxy {
     public void preInit(FMLPreInitializationEvent event) {
         NEIPattern.reportButtonState();
         PatternUploadPackets.register();
+        NeiEncodePackets.register();
         FMLCommonHandler.instance()
             .bus()
             .register(new PatternUploadService.Events());
+        FMLCommonHandler.instance()
+            .bus()
+            .register(new NeiEncodeService.Events());
         FMLCommonHandler.instance()
             .bus()
             .register(this);

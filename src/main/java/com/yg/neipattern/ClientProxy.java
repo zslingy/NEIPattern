@@ -2,6 +2,7 @@ package com.yg.neipattern;
 
 import net.minecraftforge.common.MinecraftForge;
 
+import com.yg.neipattern.platform.nei.encode.NeiEncodeClient;
 import com.yg.neipattern.platform.ui.upload.PatternUploadClient;
 
 import cpw.mods.fml.common.FMLCommonHandler;
@@ -18,5 +19,9 @@ public class ClientProxy extends CommonProxy {
         FMLCommonHandler.instance()
             .bus()
             .register(patternUpload);
+        // Recipe-page encode answers are delivered on the network thread and shown from this tick.
+        FMLCommonHandler.instance()
+            .bus()
+            .register(NeiEncodeClient.instance());
     }
 }

@@ -1,10 +1,25 @@
 # NEI Pattern
 
-Minecraft 1.7.10 · GT New Horizons · Applied Energistics 2 的**样板上传**模组。
+Minecraft 1.7.10 · GT New Horizons · Applied Energistics 2 的**样板上传 + NEI 配方页编码**模组。
 
 在 AE2 图案终端上多出两个按钮：打开目标列表、自动上传。样板编码后不必手动跑去插机器，直接从终端投递到 ME 网络里的接收端，并在界面上核对路线、绑定接收端、撤回上一次上传。
 
+在 NEI 配方页上多出一个小按钮：点一下就把这条配方编码成 AE2 样板（不需要开着图案终端），Shift + 点击则在编码后直接上传到匹配的接收端。
+
 本模组由 [GTNH-ECO (neoecoae)](https://github.com/Yang120231/GTNH-ECO-1.7.10) 的样板上传功能剥离而来，按 GPL-3.0 发布。
+
+## NEI 配方页编码
+
+| 操作 | 结果 |
+| --- | --- |
+| 点击配方右上角的小按钮 | 编码成样板，放进玩家背包（背包满则掉在脚下） |
+| Shift + 点击 | 编码后立刻上传到 ME 网络上匹配的接收端 |
+
+- **不需要开着图案终端**：服务端用 `PatternEncodingHelper` 驱动一个临时终端来编码，空白样板按「图案终端的空白槽 → 玩家背包 → ME 网络」的顺序取用，取不到就不消耗任何东西。
+- **GT 机器配方**直接读页面背后的 `GTRecipe`（物品、流体、必得产物一次读全，电路照页面所示保留）；其他模组与工作台配方读 NEI 页面上的槽位。
+- **工作台配方**保留 3×3 摆放位置，编码的是合成样板；无法可靠还原摆放的页面不会被强行当合成样板。
+- **仅收录必定产出**：带概率的副产物不会写进样板，否则样板会一直等待可能永远不出现的产物。
+- 上传需要当前打开任意一个 AE 终端（终端提供 ME 网络）；只有编码不需要。
 
 ## 支持的接收端
 
@@ -39,6 +54,13 @@ Minecraft 1.7.10 · GT New Horizons · Applied Energistics 2 的**样板上传**
 3. 点「自动上传」或「打开目标列表」后，服务端只枚举当前 ME 网络上的接收端，逐个做配方/槽位/电路匹配，评分后返回列表。
 4. 选定目标即写入真正的样板槽位，回执保存在玩家身上，可撤回。
 
+NEI 配方页按钮走的是同一条匹配链路，只是入口不同：
+
+1. `NeiPatternEncodeMixin` 在 `GuiRecipe` 上画出按钮、吃掉点击，并把这一页读成「物品/流体槽位 + 配方来源」。
+2. 客户端按 8 行一片切包发出（1.7.10 自定义包上限 32 KiB），服务端收齐整条请求才动手。
+3. 服务端用临时图案终端调用 AE2 自己的 `PatternEncodingHelper.encode`，成功后才会真正扣掉那张空白样板。
+4. 非 Shift 直接把样板给玩家；Shift 复用终端的选路逻辑（`Ae2UploadDiscovery` → `PatternTargetSelector` → `PatternTransfer`）写入接收端，失败也保证样板不会凭空消失。
+
 ## 与 Neo ECO AE Extension 共存
 
 两个模组自带同一套终端按钮。检测到 `neoecoae` 时，NEI Pattern 会隐藏自己的两个按钮（网络通道和服务端逻辑仍然注册，不影响其他入口），启动日志会说明这一点。想强制画出来做对比，把配置里的 `forceEnableButtons` 设为 `true`。
@@ -52,6 +74,8 @@ Minecraft 1.7.10 · GT New Horizons · Applied Energistics 2 的**样板上传**
 | `general.forceEnableButtons` | `false` | 装了 neoecoae 时仍绘制上传按钮 |
 | `buttons.buttonOffsetX` | `51` | 按钮相对 AE2 编码按钮的水平偏移 |
 | `buttons.buttonOffsetY` | `9` | 按钮相对 AE2 编码按钮的垂直偏移 |
+| `nei_encode.neiEncodeButton` | `true` | 在 NEI 配方页绘制编码按钮 |
+| `nei_encode.neiEncodeSubstitution` | `false` | 编码时写入 AE2 的「可替换材料」标记 |
 
 ## 构建
 

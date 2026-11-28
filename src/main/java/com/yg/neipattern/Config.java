@@ -8,6 +8,7 @@ public class Config {
 
     private static final String CATEGORY_GENERAL = "general";
     private static final String CATEGORY_BUTTONS = "buttons";
+    private static final String CATEGORY_ENCODE = "nei_encode";
 
     /** Draw the terminal buttons even when neoecoae is installed (A/B comparison only). */
     public static boolean forceEnableButtons = false;
@@ -17,6 +18,12 @@ public class Config {
 
     /** Vertical offset of the upload buttons from the pattern terminal encode button. */
     public static int patternUploadButtonOffsetY = 9;
+
+    /** Draw the encode button on NEI recipe pages. */
+    public static boolean neiEncodeButton = true;
+
+    /** Write the AE2 "substitute" flag into patterns encoded from a NEI page. */
+    public static boolean neiEncodeSubstitution = false;
 
     public static void synchronizeConfiguration(File configFile) {
         Configuration configuration = new Configuration(configFile);
@@ -43,6 +50,19 @@ public class Config {
             -512,
             512,
             "Vertical offset of the upload buttons from the pattern terminal encode button.");
+
+        neiEncodeButton = configuration.getBoolean(
+            "neiEncodeButton",
+            CATEGORY_ENCODE,
+            neiEncodeButton,
+            "Draw the pattern encode button on NEI recipe pages. Clicking it encodes the page into an AE2 pattern "
+                + "without opening a pattern terminal; shift-clicking also uploads it to a matching pattern provider.");
+
+        neiEncodeSubstitution = configuration.getBoolean(
+            "neiEncodeSubstitution",
+            CATEGORY_ENCODE,
+            neiEncodeSubstitution,
+            "Write AE2's substitute flag into patterns encoded from a NEI page.");
 
         if (configuration.hasChanged()) {
             configuration.save();

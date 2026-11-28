@@ -3,7 +3,7 @@
 	"modList": [{
 		"modid": "neipattern",
 		"name": "NEI Pattern",
-		"description": "Pattern upload for AE2 pattern terminals: pick a receiver from the ME network, or let the NEI recipe source decide. Extracted from Neo ECO AE Extension.",
+		"description": "Pattern upload for AE2 pattern terminals, plus one-click pattern encoding from NEI recipe pages. Pick a receiver from the ME network, or let the NEI recipe source decide. Extracted from Neo ECO AE Extension.",
 		"version": "${modVersion}",
 		"mcversion": "${minecraftVersion}",
 		"url": "",

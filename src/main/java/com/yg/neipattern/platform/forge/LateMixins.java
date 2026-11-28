@@ -30,7 +30,11 @@ public final class LateMixins implements ILateMixinLoader {
         mixins.addAll(Arrays.asList("PatternTermEncodeMixin", "PatternTerminalSourceMixin"));
         // The NEI route capture only exists on the physical client.
         if (FMLLaunchHandler.side()
-            .isClient() && loadedMods.contains("NotEnoughItems")) mixins.add("NeiPatternRouteMixin");
+            .isClient() && loadedMods.contains("NotEnoughItems")) {
+            mixins.add("NeiPatternRouteMixin");
+            // The recipe-page encode button: drawn on NEI's own recipe screen.
+            mixins.add("NeiPatternEncodeMixin");
+        }
         return mixins;
     }
 }

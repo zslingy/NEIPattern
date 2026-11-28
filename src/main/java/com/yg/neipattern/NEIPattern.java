@@ -63,6 +63,7 @@ public class NEIPattern {
     @Mod.EventHandler
     public void stopped(FMLServerStoppedEvent event) {
         com.yg.neipattern.platform.network.ServerTasks.stopped();
+        com.yg.neipattern.platform.ae2.encode.NeiEncodeService.clear();
     }
 
     /** True when the terminal buttons may be drawn: no competing mod, unless the config forces them. */

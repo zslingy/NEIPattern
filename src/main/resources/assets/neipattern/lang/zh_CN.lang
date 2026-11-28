@@ -196,3 +196,14 @@ gui.neipattern.pattern_upload.manager.height=窗口高度：%s / %s 行
 gui.neipattern.pattern_upload.manager.height_tip=左键：增加一行 · 右键：减少一行
 gui.neipattern.pattern_upload.manager.stats_tip=统计整个网络的目标，不受筛选影响。槽位按目标路由合计，同一库存可能出现在多个路由中。
 gui.neipattern.pattern_upload.manager.expand_tip=左键展开或折叠，展开后再选择具体接收端。点击分组不会上传样板。
+
+nei.neipattern.encode.tooltip=点击：把该配方编码成样板
+nei.neipattern.encode.tooltip.shift=Shift+点击：编码后直接上传到匹配的样板供应器
+chat.neipattern.encode.encoded=样板已编码。
+chat.neipattern.encode.dropped=背包已满，样板已丢在脚下。
+chat.neipattern.encode.uploaded=样板已上传到 %s（%s, %s, %s）。
+chat.neipattern.encode.no_blank=没有可用的空白样板：样板终端槽位、背包和 ME 网络都是空的。
+chat.neipattern.encode.no_network=没有可用的 ME 网络：请打开一个 AE 终端再上传样板。
+chat.neipattern.encode.no_permission=你没有该网络的权限。
+chat.neipattern.encode.failed=该配方无法编码成样板。
+chat.neipattern.encode.busy=操作太频繁，请稍后再试。

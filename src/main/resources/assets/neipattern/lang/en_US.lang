@@ -196,3 +196,14 @@ gui.neipattern.pattern_upload.manager.height=Window height: %s / %s rows
 gui.neipattern.pattern_upload.manager.height_tip=Left-click: add one row | Right-click: remove one row
 gui.neipattern.pattern_upload.manager.stats_tip=Network totals before filtering. Slot counts are summed over target routes; shared inventories may appear in more than one route.
 gui.neipattern.pattern_upload.manager.expand_tip=Left-click: expand / collapse. Choose a concrete target inside; expanding never uploads a pattern.
+
+nei.neipattern.encode.tooltip=Click: encode this recipe into a pattern
+nei.neipattern.encode.tooltip.shift=Shift+click: encode and upload it to a matching pattern provider
+chat.neipattern.encode.encoded=Pattern encoded.
+chat.neipattern.encode.dropped=Inventory full; the pattern was dropped at your feet.
+chat.neipattern.encode.uploaded=Pattern uploaded to %s (%s, %s, %s).
+chat.neipattern.encode.no_blank=No blank pattern available: the terminal slot, your inventory and the ME network are all empty.
+chat.neipattern.encode.no_network=No ME network available; open an AE terminal to upload a pattern.
+chat.neipattern.encode.no_permission=You may not build on that network.
+chat.neipattern.encode.failed=This recipe cannot be encoded into a pattern.
+chat.neipattern.encode.busy=Too many encode requests; wait a moment.
