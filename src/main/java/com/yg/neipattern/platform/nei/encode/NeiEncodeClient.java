@@ -31,14 +31,26 @@ public final class NeiEncodeClient {
     private static final Queue<NeiEncodePackets.Result> RESULTS = new ConcurrentLinkedQueue<>();
     private static final Queue<NeiEncodePackets.PresenceReply> PRESENCE_REPLIES = new ConcurrentLinkedQueue<>();
 
-    /** Answer per signature; only the client thread writes it, the draw pass reads it. */
-    private static final Map<Long, Boolean> PRESENCE = new ConcurrentHashMap<>();
+    /** Answer per signature, with the moment it arrived; only the client thread writes it, the draw pass reads it. */
+    private static final Map<Long, Answer> PRESENCE = new ConcurrentHashMap<>();
     /** Recipes on screen whose answer is still unknown, in the order they were first seen. */
     private static final Set<Long> WANTED = new LinkedHashSet<>();
     private static final Map<Integer, long[]> PENDING = new HashMap<>();
 
     /** At most two presence questions per second: this is a colour hint, not a data feed. */
     private static final long QUERY_INTERVAL_MILLIS = 500L;
+    /**
+     * An answer is trusted for a short while and then asked again.
+     *
+     * <p>
+     * Without this the button could stay blue after the pattern left the network, or after uploading into a different
+     * network than the one on screen. The server rebuilds its own snapshot every two seconds, so a correction shows up
+     * within a few seconds.
+     * </p>
+     */
+    private static final long ANSWER_LIFETIME_MILLIS = 3000L;
+    /** Recipes are browsed quickly; this keeps the map bounded without tracking anything that is no longer drawn. */
+    private static final int MAX_ANSWERS = 1024;
 
     private static long lastQueryAt;
     private static int querySequence;
@@ -52,10 +64,6 @@ public final class NeiEncodeClient {
     }
 
     private static final NeiEncodeClient HOLDER = new NeiEncodeClient();
-
-    public static void send(EncodeRecipe recipe, boolean upload) {
-        send(recipe, upload, PatternSignature.NONE);
-    }
 
     public static void send(EncodeRecipe recipe, boolean upload, long signature) {
         if (recipe == null) return;
@@ -118,15 +126,25 @@ public final class NeiEncodeClient {
         if (message != null) PRESENCE_REPLIES.add(message);
     }
 
-    /** True only when the server confirmed the pattern; an unknown recipe draws as a plain button. */
+    /**
+     * True while the last server answer says the network holds this pattern.
+     *
+     * <p>
+     * A stale answer keeps being shown on purpose: the colour must not blink every few seconds while it is re-checked.
+     * A pattern that only went into the inventory never makes this true; blue means the network holds it.
+     * </p>
+     */
     public static boolean present(long signature) {
-        return signature != PatternSignature.NONE && Boolean.TRUE.equals(PRESENCE.get(signature));
+        if (signature == PatternSignature.NONE) return false;
+        Answer answer = PRESENCE.get(signature);
+        return answer != null && answer.present;
     }
 
     /** Marks a recipe as worth asking about; the tick below batches the question. */
     public static void want(long signature) {
         if (signature == PatternSignature.NONE) return;
-        if (PRESENCE.containsKey(signature)) return;
+        Answer answer = PRESENCE.get(signature);
+        if (answer != null && !answer.stale()) return;
         WANTED.add(signature);
     }
 
@@ -137,7 +155,9 @@ public final class NeiEncodeClient {
             if (asked == null) continue;
             boolean[] present = reply.present;
             int count = Math.min(asked.length, present == null ? 0 : present.length);
-            for (int index = 0; index < count; index++) PRESENCE.put(asked[index], present[index]);
+            long now = System.currentTimeMillis();
+            if (PRESENCE.size() > MAX_ANSWERS) PRESENCE.clear();
+            for (int index = 0; index < count; index++) PRESENCE.put(asked[index], new Answer(present[index], now));
         }
     }
 
@@ -173,10 +193,10 @@ public final class NeiEncodeClient {
         NeiEncodePackets.Result message;
         while ((message = RESULTS.poll()) != null) {
             if (player == null) continue;
-            if (message.status != NeiEncodePackets.STATUS_ERROR && lastSentSignature != PatternSignature.NONE) {
-                // The pattern is in the network now, so the next redraw of that page can turn blue without asking.
-                PRESENCE.put(lastSentSignature, Boolean.TRUE);
-            }
+            // Only an upload puts the pattern into the network; a plain encode leaves it in the inventory and must not
+            // colour the button. This short-lived answer is confirmed by the next server query anyway.
+            if (message.status == NeiEncodePackets.STATUS_UPLOADED && lastSentSignature != PatternSignature.NONE)
+                PRESENCE.put(lastSentSignature, new Answer(true, System.currentTimeMillis()));
             player.addChatMessage(describe(message));
         }
     }
@@ -205,5 +225,21 @@ public final class NeiEncodeClient {
         if (StatCollector.canTranslate(key)) return StatCollector.translateToLocal(key);
         if (StatCollector.canTranslate(key + ".name")) return StatCollector.translateToLocal(key + ".name");
         return key;
+    }
+
+    /** One server answer and the moment it arrived. */
+    private static final class Answer {
+
+        final boolean present;
+        final long at;
+
+        Answer(boolean present, long at) {
+            this.present = present;
+            this.at = at;
+        }
+
+        boolean stale() {
+            return System.currentTimeMillis() - at > ANSWER_LIFETIME_MILLIS;
+        }
     }
 }

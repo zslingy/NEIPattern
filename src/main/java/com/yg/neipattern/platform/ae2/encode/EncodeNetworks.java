@@ -1,6 +1,12 @@
 package com.yg.neipattern.platform.ae2.encode;
 
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
+import net.minecraft.inventory.IInventory;
 import net.minecraft.item.ItemStack;
 
 import appeng.api.AEApi;
@@ -25,6 +31,10 @@ import appeng.helpers.WirelessTerminalGuiObject;
  * </p>
  */
 public final class EncodeNetworks {
+
+    /** {@code baubles.api.BaublesApi#getBaubles(EntityPlayer)}, resolved on first use; null when Baubles is absent. */
+    private static Method ACCESSORIES_GETTER;
+    private static boolean accessoriesResolved;
 
     private EncodeNetworks() {}
 
@@ -71,8 +81,8 @@ public final class EncodeNetworks {
     }
 
     /**
-     * Scans the carried terminals. An unbound or unpowered terminal is skipped rather than failing the whole lookup,
-     * so a second, working terminal further down the inventory is still found.
+     * Scans every place a terminal can be carried. An unbound or unpowered terminal is skipped rather than failing the
+     * whole lookup, so a second, working terminal further down the inventory is still found.
      */
     private static Access fromWirelessTerminal(EntityPlayerMP player) {
         IWirelessTermRegistry registry;
@@ -83,13 +93,38 @@ public final class EncodeNetworks {
         } catch (RuntimeException | LinkageError unavailable) {
             return null;
         }
-        if (registry == null || player.inventory == null || player.worldObj == null) return null;
-        for (ItemStack stack : player.inventory.mainInventory) {
+        if (registry == null || player.worldObj == null) return null;
+        for (IInventory inventory : carriers(player)) {
+            Access access = fromInventory(player, registry, inventory);
+            if (access != null) return access;
+        }
+        return null;
+    }
+
+    private static Access fromInventory(EntityPlayerMP player, IWirelessTermRegistry registry, IInventory inventory) {
+        if (inventory == null) return null;
+        int size;
+        try {
+            size = inventory.getSizeInventory();
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+        for (int slot = 0; slot < size; slot++) {
+            ItemStack stack = inventory.getStackInSlot(slot);
             if (stack == null) continue;
             Access access = fromWirelessTerminal(player, registry, stack);
             if (access != null) return access;
         }
         return null;
+    }
+
+    /** The player's own inventory plus the Baubles accessory slots, which AE2's terminal is usually worn in. */
+    private static List<IInventory> carriers(EntityPlayerMP player) {
+        List<IInventory> carriers = new ArrayList<>(2);
+        if (player.inventory != null) carriers.add(player.inventory);
+        IInventory accessories = accessories(player);
+        if (accessories != null && accessories != player.inventory) carriers.add(accessories);
+        return carriers;
     }
 
     private static Access fromWirelessTerminal(EntityPlayerMP player, IWirelessTermRegistry registry, ItemStack stack) {
@@ -125,6 +160,44 @@ public final class EncodeNetworks {
         } catch (RuntimeException | LinkageError unreachable) {
             return null;
         }
+    }
+
+    /**
+     * The Baubles accessory inventory, looked up once through reflection.
+     *
+     * <p>
+     * Baubles is not a dependency of this mod, but AE2's wireless terminal is a ring and is very often worn rather than
+     * carried. The API is therefore resolved by name; a missing Baubles simply means "no accessory slots".
+     * </p>
+     */
+    private static IInventory accessories(EntityPlayer player) {
+        Method getter = accessoriesGetter();
+        if (getter == null) return null;
+        try {
+            Object inventory = getter.invoke(null, player);
+            return inventory instanceof IInventory ? (IInventory) inventory : null;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return null;
+        }
+    }
+
+    private static Method accessoriesGetter() {
+        if (accessoriesResolved) return ACCESSORIES_GETTER;
+        accessoriesResolved = true;
+        try {
+            Class<?> api = Class.forName("baubles.api.BaublesApi");
+            for (Method candidate : api.getMethods()) {
+                if (!"getBaubles".equals(candidate.getName())) continue;
+                Class<?>[] parameters = candidate.getParameterTypes();
+                if (parameters.length == 1 && parameters[0].isAssignableFrom(EntityPlayer.class)) {
+                    ACCESSORIES_GETTER = candidate;
+                    break;
+                }
+            }
+        } catch (ClassNotFoundException | LinkageError absent) {
+            ACCESSORIES_GETTER = null;
+        }
+        return ACCESSORIES_GETTER;
     }
 
     private static IGrid grid(IActionHost host) {
