@@ -1,0 +1,21 @@
+{
+	"modListVersion": 2,
+	"modList": [{
+		"modid": "neipattern",
+		"name": "NEI Pattern",
+		"description": "Pattern upload for AE2 pattern terminals: pick a receiver from the ME network, or let the NEI recipe source decide. Extracted from Neo ECO AE Extension.",
+		"version": "${modVersion}",
+		"mcversion": "${minecraftVersion}",
+		"url": "",
+		"updateUrl": "",
+		"authorList": ["YG"],
+		"credits": "Pattern upload design and original implementation: Neo ECO AE Extension (cn.dancingsnow.neoecoae)",
+		"logoFile": "",
+		"screenshots": [],
+		"parent": "",
+		"requiredMods": ["appliedenergistics2", "NotEnoughItems"],
+		"dependencies": [],
+		"dependants": [],
+		"useDependencyInformation": false
+	}]
+}
