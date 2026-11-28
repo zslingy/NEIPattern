@@ -1,5 +1,6 @@
 package com.yg.neipattern.platform.nei.encode;
 
+import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -13,6 +14,7 @@ import net.minecraft.client.gui.inventory.GuiContainer;
 import net.minecraft.util.EnumChatFormatting;
 import net.minecraft.util.StatCollector;
 
+import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 
 import com.yg.neipattern.Config;
@@ -59,6 +61,8 @@ public final class EncodePreviewPanel {
     private static final int ARROW_COLOUR = 0xFFAAAAAA;
 
     private static boolean reportedFailure;
+    /** Reused for reading the model-view matrix, so a frame does not allocate. */
+    private static final FloatBuffer MATRIX = BufferUtils.createFloatBuffer(16);
     /** States already explained in the log once; repeats stay at debug level. */
     private static final Set<String> REPORTED = new HashSet<>();
     private static long lastNoteAt;
@@ -148,6 +152,18 @@ public final class EncodePreviewPanel {
         int left = clampX(window, mouseX + MOUSE_OFFSET_X, boxWidth);
         int top = clampY(window, mouseY + MOUSE_OFFSET_Y, boxHeight);
 
+        // NEI injects its draw pass inside GuiContainer's own push/translate, so the matrix here is shifted by the
+        // GUI origin while the mouse arrives in screen coordinates. Undo that shift and paint in screen space.
+        float shiftX = 0.0F, shiftY = 0.0F;
+        MATRIX.clear();
+        GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, MATRIX);
+        shiftX = MATRIX.get(12);
+        shiftY = MATRIX.get(13);
+        GL11.glPushMatrix();
+        GL11.glTranslatef(-shiftX, -shiftY, 0.0F);
+
+        // NEI scissor-clips its scrolling recipe widgets; a leftover scissor would clip this box away entirely.
+        GL11.glDisable(GL11.GL_SCISSOR_TEST);
         GL11.glDisable(GL11.GL_DEPTH_TEST);
         GL11.glDisable(GL11.GL_LIGHTING);
         GL11.glEnable(GL11.GL_BLEND);
@@ -174,6 +190,21 @@ public final class EncodePreviewPanel {
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         GL11.glEnable(GL11.GL_DEPTH_TEST);
         GL11.glEnable(GL11.GL_LIGHTING);
+        GL11.glPopMatrix();
+        noteShift(shiftX, shiftY, mouseX, mouseY, left, top);
+    }
+
+    /** Logged once: the GUI's translation decides whether the box can be placed from the raw mouse position. */
+    private static void noteShift(float shiftX, float shiftY, int mouseX, int mouseY, int left, int top) {
+        if (!REPORTED.add("drawn at gui shift")) return;
+        NEIPattern.LOG.info(
+            "NEI encode preview: drawn at {},{} with the GUI shifted by {},{} and the mouse at {},{}",
+            left,
+            top,
+            shiftX,
+            shiftY,
+            mouseX,
+            mouseY);
     }
 
     /** The button's own explanation: what a click does, what shift does, and whether the network already has it. */
