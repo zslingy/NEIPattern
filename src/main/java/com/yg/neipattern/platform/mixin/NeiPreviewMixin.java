@@ -13,23 +13,23 @@ import com.yg.neipattern.platform.nei.encode.EncodePreviewPanel;
 import codechicken.nei.guihook.GuiContainerManager;
 
 /**
- * Paints the encode preview on top of everything else a recipe page draws.
+ * Paints the encode preview above the recipe page.
  *
  * <p>
- * NEI replaces the container's tooltip call with {@link GuiContainerManager#renderToolTips}, which runs after the
- * recipe page, its items and its own tooltip: the tail of that method is the last moment of the frame, so a panel drawn
- * there can never be covered. Drawing during the foreground pass does not work, because NEI paints the recipe
- * ingredients after it.
+ * {@code renderObjects} is the pass NEI uses to draw recipe ingredients, so it certainly runs; its tail is reached
+ * after
+ * every draw handler and after NEI's own item drawing, in untranslated screen coordinates. That is where the preview
+ * box is painted, so the page underneath never covers it.
  * </p>
  */
 @Mixin(value = GuiContainerManager.class, remap = false)
-public abstract class NeiTooltipPreviewMixin {
+public abstract class NeiPreviewMixin {
 
     @Shadow
     public GuiContainer window;
 
-    @Inject(method = "renderToolTips", at = @At("RETURN"))
+    @Inject(method = "renderObjects", at = @At("RETURN"))
     private void neipattern$drawEncodePreview(int mouseX, int mouseY, CallbackInfo ci) {
-        EncodePreviewPanel.draw(window, mouseX, mouseY);
+        EncodePreviewPanel.objectsPass(window, mouseX, mouseY);
     }
 }

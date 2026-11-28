@@ -1,15 +1,10 @@
 package com.yg.neipattern.platform.mixin;
 
-import java.util.List;
-
-import net.minecraft.client.gui.inventory.GuiContainer;
-
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import com.yg.neipattern.platform.nei.encode.NeiEncodeButtons;
 
@@ -26,15 +21,15 @@ import codechicken.nei.recipe.HandlerInfo;
  * </p>
  *
  * <p>
- * The tooltip is not drawn here: NEI paints tooltips after the recipe page, so the button's lines are appended to NEI's
- * own tooltip instead, which makes them appear inside the box NEI draws last.
+ * No tooltip is contributed here. The button's lines live in the preview box it opens at the pointer, which is drawn by
+ * {@code NeiPreviewMixin}; adding them to NEI's tooltip as well would show everything twice.
  * </p>
  *
  * <p>
- * The two Minecraft members are inherited, so they keep their SRG names here: the built jar is reobfuscated and this
+ * The Minecraft members are inherited, so they keep their SRG names here: the built jar is reobfuscated and this
  * project ships no refmap, which means an annotation string is used verbatim at runtime. NEI's own members
- * ({@code handleTooltip}, {@code getRecipePosition}, {@code getRecipeMousePosition}, {@code getHandler}) are not
- * obfuscated and are named as written.
+ * ({@code getRecipePosition}, {@code getRecipeMousePosition}, {@code getHandler}) are not obfuscated and are named as
+ * written.
  * </p>
  */
 @Mixin(value = GuiRecipe.class, remap = false)
@@ -54,13 +49,6 @@ public abstract class NeiPatternEncodeMixin {
     private void neipattern$clickEncodeButton(int mouseX, int mouseY, int button, CallbackInfo ci) {
         if (button != 0) return;
         if (NeiEncodeButtons.click(neipattern$gui(), handlerInfo)) ci.cancel();
-    }
-
-    /** {@code GuiRecipe#handleTooltip(GuiContainer, int, int, List)} */
-    @Inject(method = "handleTooltip", at = @At("RETURN"), cancellable = true)
-    private void neipattern$encodeTooltip(GuiContainer window, int mouseX, int mouseY, List<String> currenttip,
-        CallbackInfoReturnable<List<String>> cir) {
-        cir.setReturnValue(NeiEncodeButtons.tooltip(neipattern$gui(), handlerInfo, cir.getReturnValue()));
     }
 
     private GuiRecipe<?> neipattern$gui() {

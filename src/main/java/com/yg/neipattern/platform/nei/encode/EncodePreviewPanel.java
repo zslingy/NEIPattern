@@ -1,10 +1,17 @@
 package com.yg.neipattern.platform.nei.encode;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.inventory.GuiContainer;
+import net.minecraft.util.EnumChatFormatting;
+import net.minecraft.util.StatCollector;
 
 import org.lwjgl.opengl.GL11;
 
@@ -12,20 +19,24 @@ import com.yg.neipattern.Config;
 import com.yg.neipattern.NEIPattern;
 
 import codechicken.nei.guihook.GuiContainerManager;
+import codechicken.nei.recipe.GuiRecipe;
 
 /**
- * Draws the pattern a NEI page would encode into, next to the encode button.
+ * Draws the pattern a NEI page would encode into, next to the mouse pointer.
  *
  * <p>
  * The panel copies what AE2's pattern encoding terminal shows: an input grid, an arrow and the outputs, each cell an
- * item or fluid icon with the amount the pattern stores. It is drawn by {@link #draw(GuiContainer)} from the tail of
- * NEI's tooltip pass, which is the last paint of a container frame, so the recipe underneath never covers it.
+ * item or fluid icon with the amount the pattern stores. Below it sit the button's own lines, so the whole thing is one
+ * box that follows the pointer the way NEI's tooltip does.
  * </p>
  *
  * <p>
- * Inputs and outputs are laid out in rows of at most nine: three columns for the small pages NEI usually shows, and a
- * squarer grid once a GregTech page carries more. Nothing is folded away, because the panel is supposed to answer
- * "what exactly ends up in the pattern".
+ * It is painted from {@link #objectsPass(GuiContainer, int, int)}, the tail of NEI's own draw pass, which runs after
+ * the
+ * recipe ingredients; nothing on the page can cover it. NEI's tooltip pass is deliberately not used: in a large pack
+ * its
+ * patch to the container's tooltip call does not always land, and a preview that only appears on some screens is worse
+ * than one drawn a layer lower.
  * </p>
  */
 public final class EncodePreviewPanel {
@@ -36,6 +47,10 @@ public final class EncodePreviewPanel {
     private static final int ARROW = 18;
     private static final int MAX_COLUMNS = 9;
     private static final int CELL_INSET = 1;
+    private static final int LINE_HEIGHT = 10;
+    /** NEI places its own tooltip at the pointer with this offset; the panel sits in the same place. */
+    private static final int MOUSE_OFFSET_X = 12;
+    private static final int MOUSE_OFFSET_Y = -12;
 
     private static final int BORDER_COLOUR = 0xFF3A3A3A;
     private static final int BACKGROUND_COLOUR = 0xF0101010;
@@ -44,18 +59,48 @@ public final class EncodePreviewPanel {
     private static final int ARROW_COLOUR = 0xFFAAAAAA;
 
     private static boolean reportedFailure;
+    /** States already explained in the log once; repeats stay at debug level. */
+    private static final Set<String> REPORTED = new HashSet<>();
+    private static long lastNoteAt;
+    private static String lastNote = "";
 
     private EncodePreviewPanel() {}
 
-    /** Called after NEI has drawn its own tooltip, so anything painted here sits on top of the whole recipe page. */
-    public static void draw(GuiContainer window, int mouseX, int mouseY) {
-        if (!Config.neiEncodePreview || window == null) return;
+    /**
+     * Main entry point: the tail of the pass NEI uses to draw recipe ingredients.
+     *
+     * <p>
+     * It runs after the page's foreground layer and after NEI's own item drawing, in untranslated screen space, so the
+     * box lands above the recipe.
+     * </p>
+     */
+    public static void objectsPass(GuiContainer window, int mouseX, int mouseY) {
+        if (!(window instanceof GuiRecipe)) {
+            note("NEI draw pass reached, but this is not a recipe screen");
+            return;
+        }
+        if (!Config.neiEncodePreview) {
+            note("preview disabled in the config");
+            return;
+        }
         NeiEncodeButtons.Hover hover = NeiEncodeButtons.hovered();
-        if (hover == null || hover.gui != window) return;
+        if (hover == null) {
+            note("no encode button under the mouse");
+            return;
+        }
         EncodePreview preview = EncodePreview.of(hover.gui, hover.index);
-        if (preview == null || preview.inputs.isEmpty() && preview.outputs.isEmpty()) return;
+        if (preview == null) {
+            note("page could not be read as a pattern");
+            return;
+        }
+        if (preview.inputs.isEmpty() && preview.outputs.isEmpty()) {
+            note("pattern is empty");
+            return;
+        }
+        note("preview drawn");
         try {
-            render(window, preview, hover.screenX(mouseX), hover.screenY(mouseY));
+            boolean present = NeiEncodeClient.present(RecipeSignatures.of(hover.gui, hover.index));
+            render(window, preview, mouseX, mouseY, present);
         } catch (RuntimeException | LinkageError broken) {
             // A single unrenderable icon must not take NEI's recipe screen down with it.
             if (!reportedFailure) {
@@ -65,14 +110,43 @@ public final class EncodePreviewPanel {
         }
     }
 
-    private static void render(GuiContainer window, EncodePreview preview, int buttonX, int buttonY) {
+    /**
+     * Each distinct state is explained once at info level, so a log always says which decision stopped the preview;
+     * repeats stay at debug level, at most one line every two seconds.
+     */
+    private static void note(String state) {
+        long now = System.currentTimeMillis();
+        if (REPORTED.add(state)) {
+            NEIPattern.LOG.info("NEI encode preview: {}", state);
+            lastNote = state;
+            lastNoteAt = now;
+            return;
+        }
+        if (state.equals(lastNote) && now - lastNoteAt < 2000L) return;
+        lastNote = state;
+        lastNoteAt = now;
+        NEIPattern.LOG.debug("NEI encode preview: {}", state);
+    }
+
+    private static void render(GuiContainer window, EncodePreview preview, int mouseX, int mouseY, boolean present) {
         int inputColumns = columns(preview.inputs.size(), preview.crafting);
         int outputColumns = outputColumns(preview.outputs.size());
-        int height = Math.max(rows(preview.inputs.size(), inputColumns), rows(preview.outputs.size(), outputColumns));
-        int width = PADDING * 2 + inputColumns * SLOT + ARROW + outputColumns * SLOT;
-        int panelHeight = PADDING * 2 + height * SLOT;
-        int left = left(window, width, buttonX);
-        int top = top(window, panelHeight, buttonY);
+        int gridHeight = Math
+            .max(rows(preview.inputs.size(), inputColumns), rows(preview.outputs.size(), outputColumns));
+        int gridWidth = inputColumns * SLOT + ARROW + outputColumns * SLOT;
+        int panelWidth = PADDING * 2 + gridWidth;
+        int panelHeight = PADDING * 2 + gridHeight * SLOT;
+
+        FontRenderer font = Minecraft.getMinecraft().fontRenderer;
+        List<String> lines = textLines(present);
+        int textWidth = 0;
+        if (font != null) for (String line : lines) textWidth = Math.max(textWidth, font.getStringWidth(line));
+        int textHeight = lines.size() * LINE_HEIGHT + 4;
+        int boxWidth = Math.max(panelWidth, textWidth + 4);
+        int boxHeight = panelHeight + 2 + textHeight;
+
+        int left = clampX(window, mouseX + MOUSE_OFFSET_X, boxWidth);
+        int top = clampY(window, mouseY + MOUSE_OFFSET_Y, boxHeight);
 
         GL11.glDisable(GL11.GL_DEPTH_TEST);
         GL11.glDisable(GL11.GL_LIGHTING);
@@ -80,36 +154,56 @@ public final class EncodePreviewPanel {
         GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
 
-        Gui.drawRect(left - 1, top - 1, left + width + 1, top + panelHeight + 1, BORDER_COLOUR);
-        Gui.drawRect(left, top, left + width, top + panelHeight, BACKGROUND_COLOUR);
+        Gui.drawRect(left - 1, top - 1, left + panelWidth + 1, top + panelHeight + 1, BORDER_COLOUR);
+        Gui.drawRect(left, top, left + panelWidth, top + panelHeight, BACKGROUND_COLOUR);
 
         int inputLeft = left + PADDING;
         int inputTop = top + PADDING;
         int outputLeft = inputLeft + inputColumns * SLOT + ARROW;
         drawCells(preview.inputs, inputColumns, inputLeft, inputTop);
         drawCells(preview.outputs, outputColumns, outputLeft, inputTop);
-        drawArrow(inputLeft + inputColumns * SLOT + (ARROW - 14) / 2, inputTop + height * SLOT / 2 - 4, ARROW_COLOUR);
+        drawArrow(
+            inputLeft + inputColumns * SLOT + (ARROW - 14) / 2,
+            inputTop + gridHeight * SLOT / 2 - 4,
+            ARROW_COLOUR);
 
         drawIcons(preview.inputs, inputColumns, inputLeft, inputTop);
         drawIcons(preview.outputs, outputColumns, outputLeft, inputTop);
+        drawLines(font, left, top + panelHeight + 2, Math.max(panelWidth, textWidth + 4), textHeight, lines);
 
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         GL11.glEnable(GL11.GL_DEPTH_TEST);
         GL11.glEnable(GL11.GL_LIGHTING);
     }
 
-    /** Left of the button by default, right of it when the left edge would fall off the screen. */
-    private static int left(GuiContainer window, int width, int buttonX) {
-        int left = buttonX - width - 2;
-        if (left < 2) left = buttonX + NeiEncodeButtons.SIZE + 2;
+    /** The button's own explanation: what a click does, what shift does, and whether the network already has it. */
+    private static List<String> textLines(boolean present) {
+        List<String> lines = new ArrayList<>(3);
+        lines.add(EnumChatFormatting.AQUA + translate("nei.neipattern.encode.tooltip"));
+        lines.add(EnumChatFormatting.GRAY + translate("nei.neipattern.encode.tooltip.shift"));
+        if (present) lines.add(EnumChatFormatting.GREEN + translate("nei.neipattern.encode.tooltip.present"));
+        return lines;
+    }
+
+    private static void drawLines(FontRenderer font, int left, int top, int width, int height, List<String> lines) {
+        if (font == null) return;
+        Gui.drawRect(left - 1, top - 1, left + width + 1, top + height + 1, BORDER_COLOUR);
+        Gui.drawRect(left, top, left + width, top + height, BACKGROUND_COLOUR);
+        for (int index = 0; index < lines.size(); index++) {
+            font.drawStringWithShadow(lines.get(index), left + 2, top + 2 + index * LINE_HEIGHT, 0xFFFFFF);
+        }
+    }
+
+    /** Keeps the box on screen even when the pointer is near an edge, the way a tooltip behaves. */
+    private static int clampX(GuiContainer window, int left, int width) {
         int limit = window.width - width - 2;
         if (left > limit) left = limit;
         return Math.max(2, left);
     }
 
-    private static int top(GuiContainer window, int height, int buttonY) {
+    private static int clampY(GuiContainer window, int top, int height) {
         int limit = window.height - height - 2;
-        int top = Math.min(buttonY, limit);
+        if (top > limit) top = limit;
         return Math.max(2, top);
     }
 
@@ -171,5 +265,9 @@ public final class EncodePreviewPanel {
             int x = left + 6 + step * 2;
             Gui.drawRect(x, middle - half / 2, x + 2, middle - half / 2 + half, colour);
         }
+    }
+
+    private static String translate(String key) {
+        return StatCollector.translateToLocal(key);
     }
 }
