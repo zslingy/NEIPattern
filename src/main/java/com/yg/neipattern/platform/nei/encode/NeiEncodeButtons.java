@@ -34,7 +34,8 @@ import codechicken.nei.recipe.IRecipeHandler;
  *
  * <p>
  * The button is blue when the player's network already holds a pattern for that recipe. That answer comes from the
- * server, so hovering changes nothing but the tooltip: the colour means one thing only.
+ * server, so hovering changes nothing but the tooltip and the pattern preview drawn next to the button: the colour
+ * means one thing only.
  * </p>
  */
 public final class NeiEncodeButtons {
@@ -54,15 +55,56 @@ public final class NeiEncodeButtons {
     private static final long CLICK_COOLDOWN_MILLIS = 400L;
 
     private static long lastClickAt;
+    /** Published by {@link #draw}, read later in the same frame by the preview panel. */
+    private static Hover hovered;
 
     private NeiEncodeButtons() {}
 
+    /**
+     * The button under the mouse, described both in page coordinates and as an offset from the mouse.
+     *
+     * <p>
+     * The encode button is drawn inside the GUI's translated pass, while the preview is painted later from screen
+     * space. Rather than reaching for {@code guiLeft} (a protected field, and one an inherited shadow cannot resolve),
+     * the mouse offset is stored: NEI reports the mouse in page coordinates, and the mouse is by definition inside the
+     * button, so {@code screenMouse - offset} is the page origin on screen.
+     * </p>
+     */
+    public static final class Hover {
+
+        public final GuiRecipe<?> gui;
+        public final int index;
+        private final int pageX, pageY, mouseOffsetX, mouseOffsetY;
+
+        private Hover(GuiRecipe<?> gui, int index, int pageX, int pageY, int mouseOffsetX, int mouseOffsetY) {
+            this.gui = gui;
+            this.index = index;
+            this.pageX = pageX;
+            this.pageY = pageY;
+            this.mouseOffsetX = mouseOffsetX;
+            this.mouseOffsetY = mouseOffsetY;
+        }
+
+        public int screenX(int mouseX) {
+            return mouseX - mouseOffsetX + pageX;
+        }
+
+        public int screenY(int mouseY) {
+            return mouseY - mouseOffsetY + pageY;
+        }
+    }
+
+    public static Hover hovered() {
+        return hovered;
+    }
+
     public static void draw(GuiRecipe<?> gui, HandlerInfo info) {
+        hovered = null;
         if (!Config.neiEncodeButton || gui == null) return;
         IRecipeHandler handler = gui.getHandler();
         if (handler == null) return;
         int anchorY = anchorY(info);
-        int hovered = hit(gui, anchorY);
+        int mouseOver = hit(gui, anchorY);
         for (int index : indices(gui)) {
             if (!NeiRecipeReader.hasRecipe(handler, index)) continue;
             Point origin = gui.getRecipePosition(index);
@@ -70,7 +112,12 @@ public final class NeiEncodeButtons {
             long signature = RecipeSignatures.of(gui, index);
             boolean present = NeiEncodeClient.present(signature);
             if (!present) NeiEncodeClient.want(signature);
-            drawButton(origin.x + ANCHOR_X, origin.y + anchorY, present);
+            int x = origin.x + ANCHOR_X, y = origin.y + anchorY;
+            if (index == mouseOver) {
+                Point mouse = gui.getRecipeMousePosition(index);
+                if (mouse != null) hovered = new Hover(gui, index, x, y, origin.x + mouse.x, origin.y + mouse.y);
+            }
+            drawButton(x, y, present);
         }
     }
 

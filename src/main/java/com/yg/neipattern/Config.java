@@ -25,6 +25,9 @@ public class Config {
     /** Write the AE2 "substitute" flag into patterns encoded from a NEI page. */
     public static boolean neiEncodeSubstitution = false;
 
+    /** Show the pattern that would be encoded while the NEI encode button is hovered. */
+    public static boolean neiEncodePreview = true;
+
     public static void synchronizeConfiguration(File configFile) {
         Configuration configuration = new Configuration(configFile);
 
@@ -63,6 +66,13 @@ public class Config {
             CATEGORY_ENCODE,
             neiEncodeSubstitution,
             "Write AE2's substitute flag into patterns encoded from a NEI page.");
+
+        neiEncodePreview = configuration.getBoolean(
+            "neiEncodePreview",
+            CATEGORY_ENCODE,
+            neiEncodePreview,
+            "While the NEI encode button is hovered, show the pattern that would be encoded: the same ingredients, "
+                + "fluids and amounts the click writes, laid out like AE2's pattern encoding terminal.");
 
         if (configuration.hasChanged()) {
             configuration.save();

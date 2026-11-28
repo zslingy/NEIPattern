@@ -34,6 +34,8 @@ public final class LateMixins implements ILateMixinLoader {
             mixins.add("NeiPatternRouteMixin");
             // The recipe-page encode button: drawn on NEI's own recipe screen.
             mixins.add("NeiPatternEncodeMixin");
+            // The pattern preview that follows the button, painted from the tail of NEI's tooltip pass.
+            mixins.add("NeiTooltipPreviewMixin");
         }
         return mixins;
     }

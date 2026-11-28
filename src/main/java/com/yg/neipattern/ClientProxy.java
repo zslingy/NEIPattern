@@ -6,6 +6,7 @@ import com.yg.neipattern.platform.nei.encode.NeiEncodeClient;
 import com.yg.neipattern.platform.ui.upload.PatternUploadClient;
 
 import cpw.mods.fml.common.FMLCommonHandler;
+import cpw.mods.fml.common.event.FMLPostInitializationEvent;
 import cpw.mods.fml.common.event.FMLPreInitializationEvent;
 
 public class ClientProxy extends CommonProxy {
@@ -23,5 +24,18 @@ public class ClientProxy extends CommonProxy {
         FMLCommonHandler.instance()
             .bus()
             .register(NeiEncodeClient.instance());
+    }
+
+    @Override
+    public void postInit(FMLPostInitializationEvent event) {
+        super.postInit(event);
+        // Loading this class now rather than on the first container screen means a hook that cannot be applied shows up
+        // in the log instead of crashing the moment the player opens an inventory.
+        try {
+            Class.forName("codechicken.nei.guihook.GuiContainerManager");
+            NEIPattern.LOG.info("NEI tooltip hook ready: the encode preview is drawn on recipe pages.");
+        } catch (Throwable failure) {
+            NEIPattern.LOG.error("NEI tooltip hook could not be applied; the encode preview stays hidden", failure);
+        }
     }
 }
