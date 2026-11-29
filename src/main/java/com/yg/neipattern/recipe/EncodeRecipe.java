@@ -33,6 +33,55 @@ public final class EncodeRecipe {
     public List<ItemStack> machineTypes = new ArrayList<>();
     public List<DraftStack> inputs = new ArrayList<>();
     public List<DraftStack> outputs = new ArrayList<>();
+    /**
+     * The alternatives NEI cycles through, one list per slot, parallel to {@link #inputs} and {@link #outputs}.
+     *
+     * <p>
+     * Only the first candidate is ever shown on the page. Keeping the whole group is what lets the presence check
+     * ignore which one the page happens to be showing and lets the server pick one the network can actually make. It
+     * never travels with an encode request: the request carries the resolved stacks, and the page descriptor carries
+     * these lists.
+     * </p>
+     */
+    public List<List<DraftStack>> inputCandidates = new ArrayList<>();
+    public List<List<DraftStack>> outputCandidates = new ArrayList<>();
+    /**
+     * Client-only geometry of each slot as NEI draws it: {@code {relx, rely, width, height}}, parallel to the slots.
+     */
+    public List<int[]> inputRects = new ArrayList<>();
+    public List<int[]> outputRects = new ArrayList<>();
+    /**
+     * Set by the client read when the chosen {@link Variant} actually replaced or added an input. It never travels: the
+     * server rebuilds the draft from the wire and uses the stacks it receives as they are.
+     */
+    public boolean converted;
+
+    /**
+     * How a page is read while building a draft.
+     *
+     * <p>
+     * A GregTech page marks an input that the recipe keeps instead of consuming; drawing it as a consumed stack is what
+     * a pattern can express on its own, and a programming circuit is what makes the machine use the right one. The
+     * circuit variants exist for players who carry the toolkit that asks for them.
+     * </p>
+     */
+    public enum Variant {
+
+        /** The page as NEI draws it; a not-consumed input is written as a consumed stack of one. */
+        PLAIN,
+        /** A not-consumed input becomes the programming circuit that stands for it. */
+        CIRCUITS,
+        /** The same, plus an empty reset circuit when the page has no not-consumed input at all. */
+        CIRCUITS_WITH_RESET;
+
+        public boolean circuits() {
+            return this != PLAIN;
+        }
+
+        public boolean resetWhenNone() {
+            return this == CIRCUITS_WITH_RESET;
+        }
+    }
 
     /** A draft that cannot produce a pattern is rejected before anything is encoded. */
     public boolean hasInput() {

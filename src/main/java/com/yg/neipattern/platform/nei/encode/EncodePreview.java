@@ -39,14 +39,17 @@ public final class EncodePreview {
     private static IRecipeHandler handler;
     private static int page = -1, type = -1;
     private static long builtAt;
-    private static final Map<Integer, EncodePreview> PREVIEWS = new HashMap<>();
+    private static final Map<Long, EncodePreview> PREVIEWS = new HashMap<>();
 
     public final boolean crafting;
     public final List<Slot> inputs;
     public final List<Slot> outputs;
+    /** True when reading for a circuit variant actually replaced or added an input, so this preview differs. */
+    public final boolean converted;
 
     private EncodePreview(EncodeRecipe draft) {
         this.crafting = draft.crafting;
+        this.converted = draft.converted;
         int inputCount = crafting ? CRAFTING_GRID : trimmed(draft.inputs);
         int outputCount = crafting ? Math.min(1, draft.outputs.size()) : Math.max(1, trimmed(draft.outputs));
         this.inputs = slots(draft.inputs, inputCount);
@@ -73,8 +76,16 @@ public final class EncodePreview {
         }
     }
 
-    /** Null when the page cannot be encoded, which is also when the button does nothing. */
-    public static EncodePreview of(GuiRecipe<?> gui, int recipeIndex) {
+    /**
+     * Null when the page cannot be encoded, which is also when the button does nothing.
+     *
+     * <p>
+     * Both variants of one page are kept at once: the button asks for the plain page while the pointer is only hovering
+     * and for the circuit page while Ctrl is held, and the hint below the panel needs to know whether the circuit
+     * variant would change anything at all. One page read per variant per {@link #LIFETIME_MILLIS} is the cost of that.
+     * </p>
+     */
+    public static EncodePreview of(GuiRecipe<?> gui, int recipeIndex, EncodeRecipe.Variant variant) {
         if (gui == null) return null;
         IRecipeHandler current = gui.getHandler();
         if (current == null) return null;
@@ -86,16 +97,22 @@ public final class EncodePreview {
             builtAt = now;
             PREVIEWS.clear();
         }
-        if (PREVIEWS.containsKey(recipeIndex)) return PREVIEWS.get(recipeIndex);
-        EncodePreview preview = compute(current, recipeIndex);
-        PREVIEWS.put(recipeIndex, preview);
+        EncodeRecipe.Variant mode = variant == null ? EncodeRecipe.Variant.PLAIN : variant;
+        Long key = key(mode, recipeIndex);
+        if (PREVIEWS.containsKey(key)) return PREVIEWS.get(key);
+        EncodePreview preview = compute(current, recipeIndex, mode);
+        PREVIEWS.put(key, preview);
         return preview;
     }
 
-    private static EncodePreview compute(IRecipeHandler handler, int recipeIndex) {
+    private static long key(EncodeRecipe.Variant variant, int recipeIndex) {
+        return ((long) variant.ordinal() << 32) | (recipeIndex & 0xFFFFFFFFL);
+    }
+
+    private static EncodePreview compute(IRecipeHandler handler, int recipeIndex, EncodeRecipe.Variant variant) {
         EncodeRecipe draft;
         try {
-            draft = NeiRecipeReader.read(handler, recipeIndex);
+            draft = NeiRecipeReader.read(handler, recipeIndex, variant);
             if (draft == null || !draft.isEncodable()) return null;
             return new EncodePreview(draft);
         } catch (RuntimeException | LinkageError unreadable) {

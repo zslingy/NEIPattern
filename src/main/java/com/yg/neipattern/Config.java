@@ -28,6 +28,12 @@ public class Config {
     /** Show the pattern that would be encoded while the NEI encode button is hovered. */
     public static boolean neiEncodePreview = true;
 
+    /**
+     * Let a carried Programmable Hatches toolkit (MK.II) turn the inputs a GregTech recipe keeps into programming
+     * circuits while Ctrl is held.
+     */
+    public static boolean neiEncodeProgrammingCircuit = true;
+
     public static void synchronizeConfiguration(File configFile) {
         Configuration configuration = new Configuration(configFile);
 
@@ -73,6 +79,15 @@ public class Config {
             neiEncodePreview,
             "While the NEI encode button is hovered, show the pattern that would be encoded: the same ingredients, "
                 + "fluids and amounts the click writes, laid out like AE2's pattern encoding terminal.");
+
+        neiEncodeProgrammingCircuit = configuration.getBoolean(
+            "neiEncodeProgrammingCircuit",
+            CATEGORY_ENCODE,
+            neiEncodeProgrammingCircuit,
+            "While Ctrl is held, a carried Programmable Hatches toolkit MK.II replaces the inputs a GregTech recipe keeps "
+                + "(the ones NEI badges \"NC\") with the programming circuits that stand for them. Mode 1 converts them, "
+                + "mode 2 also adds an empty reset circuit when the page has none. Ctrl+Shift uploads the converted "
+                + "pattern.");
 
         if (configuration.hasChanged()) {
             configuration.save();

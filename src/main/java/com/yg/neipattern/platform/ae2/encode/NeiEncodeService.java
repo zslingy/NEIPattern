@@ -11,6 +11,8 @@ import net.minecraft.item.ItemStack;
 import com.yg.neipattern.crafting.upload.PatternUploadTarget;
 import com.yg.neipattern.platform.network.NeiEncodePackets;
 import com.yg.neipattern.recipe.EncodeRecipe;
+import com.yg.neipattern.recipe.PageDescriptor;
+import com.yg.neipattern.recipe.PatternSignature;
 
 import appeng.api.config.SecurityPermissions;
 import appeng.api.networking.IGrid;
@@ -43,7 +45,8 @@ public final class NeiEncodeService {
 
     private NeiEncodeService() {}
 
-    public static void handle(EntityPlayerMP player, int sequence, EncodeRecipe draft, boolean upload) {
+    public static void handle(EntityPlayerMP player, int sequence, EncodeRecipe draft, boolean upload, long pageKey,
+        byte flags) {
         if (player == null || draft == null) return;
         if (!acceptSequence(player, sequence) || !acceptRate(player)) {
             reply(player, sequence, NeiEncodePackets.STATUS_ERROR, ERROR_BUSY);
@@ -59,16 +62,29 @@ public final class NeiEncodeService {
             reply(player, sequence, NeiEncodePackets.STATUS_ERROR, ERROR_NO_PERMISSION);
             return;
         }
+        // The page's alternatives decide which representative is written, exactly as the button predicted the colour.
+        boolean craftableFirst = (flags & NeiEncodePackets.FLAG_CRAFTABLE_FIRST) != 0;
+        PageDescriptor page = PagePresence.page(player, pageKey);
+        if (page != null) EncodePolicy.apply(draft, page, PatternPresence.catalog(player), craftableFirst);
+        // A terminal beside the player outranks the client's copy of its switches: the terminal is the one that will be
+        // used to write patterns by hand, so both paths must agree even if a sync packet is still in flight.
+        TerminalOptions.Values terminal = TerminalOptions.read(player);
+        boolean substitution = terminal.fromTerminal ? terminal.substitution
+            : (flags & NeiEncodePackets.FLAG_SUBSTITUTION) != 0;
+        boolean beSubstitution = terminal.fromTerminal ? terminal.beSubstitution
+            : (flags & NeiEncodePackets.FLAG_BE_SUBSTITUTION) != 0;
         BaseActionSource source = access.source;
-        PatternEncoder.Result encoded = PatternEncoder.encode(player, draft, grid, source);
+        PatternEncoder.Result encoded = PatternEncoder
+            .encode(player, draft, grid, source, substitution, beSubstitution);
         if (!encoded.succeeded()) {
             reply(player, sequence, NeiEncodePackets.STATUS_ERROR, encoded.error);
             return;
         }
         PatternPresence.invalidate(player);
+        long signature = PatternSignature.ofRecipe(draft);
         if (!upload) {
             String extra = hand(player, encoded.pattern);
-            reply(player, sequence, NeiEncodePackets.STATUS_ENCODED, "chat.neipattern.encode.encoded");
+            reply(player, sequence, NeiEncodePackets.STATUS_ENCODED, "chat.neipattern.encode.encoded", signature);
             if (extra != null) chat(player, extra);
             return;
         }
@@ -89,6 +105,7 @@ public final class NeiEncodeService {
         result.x = target.x();
         result.y = target.y();
         result.z = target.z();
+        result.signature = signature;
         NeiEncodePackets.result(player, result);
     }
 
@@ -114,8 +131,16 @@ public final class NeiEncodeService {
     }
 
     private static void reply(EntityPlayerMP player, int sequence, byte status, String key) {
-        NeiEncodePackets
-            .result(player, new NeiEncodePackets.Result(sequence, status, key == null ? ERROR_BAD_RECIPE : key));
+        reply(player, sequence, status, key, PatternSignature.NONE);
+    }
+
+    private static void reply(EntityPlayerMP player, int sequence, byte status, String key, long signature) {
+        NeiEncodePackets.Result result = new NeiEncodePackets.Result(
+            sequence,
+            status,
+            key == null ? ERROR_BAD_RECIPE : key);
+        result.signature = signature;
+        NeiEncodePackets.result(player, result);
     }
 
     private static void chat(EntityPlayerMP player, String key) {

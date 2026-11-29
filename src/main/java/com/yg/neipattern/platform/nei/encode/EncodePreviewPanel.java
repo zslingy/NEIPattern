@@ -19,6 +19,8 @@ import org.lwjgl.opengl.GL11;
 
 import com.yg.neipattern.Config;
 import com.yg.neipattern.NEIPattern;
+import com.yg.neipattern.recipe.EncodeRecipe;
+import com.yg.neipattern.recipe.PageDescriptor;
 
 import codechicken.nei.guihook.GuiContainerManager;
 import codechicken.nei.recipe.GuiRecipe;
@@ -92,7 +94,7 @@ public final class EncodePreviewPanel {
             note("no encode button under the mouse");
             return;
         }
-        EncodePreview preview = EncodePreview.of(hover.gui, hover.index);
+        EncodePreview preview = EncodePreview.of(hover.gui, hover.index, hover.variant);
         if (preview == null) {
             note("page could not be read as a pattern");
             return;
@@ -103,8 +105,9 @@ public final class EncodePreviewPanel {
         }
         note("preview drawn");
         try {
-            boolean present = NeiEncodeClient.present(RecipeSignatures.of(hover.gui, hover.index));
-            render(window, preview, mouseX, mouseY, present);
+            PageDescriptor page = PageDescriptors.of(hover.gui, hover.index, hover.variant);
+            boolean present = page != null && NeiEncodeClient.present(page.key);
+            render(window, preview, mouseX, mouseY, present, textLines(present, hover));
         } catch (RuntimeException | LinkageError broken) {
             // A single unrenderable icon must not take NEI's recipe screen down with it.
             if (!reportedFailure) {
@@ -132,7 +135,8 @@ public final class EncodePreviewPanel {
         NEIPattern.LOG.debug("NEI encode preview: {}", state);
     }
 
-    private static void render(GuiContainer window, EncodePreview preview, int mouseX, int mouseY, boolean present) {
+    private static void render(GuiContainer window, EncodePreview preview, int mouseX, int mouseY, boolean present,
+        List<String> lines) {
         int inputColumns = columns(preview.inputs.size(), preview.crafting);
         int outputColumns = outputColumns(preview.outputs.size());
         int gridHeight = Math
@@ -142,7 +146,6 @@ public final class EncodePreviewPanel {
         int panelHeight = PADDING * 2 + gridHeight * SLOT;
 
         FontRenderer font = Minecraft.getMinecraft().fontRenderer;
-        List<String> lines = textLines(present);
         int textWidth = 0;
         if (font != null) for (String line : lines) textWidth = Math.max(textWidth, font.getStringWidth(line));
         int textHeight = lines.size() * LINE_HEIGHT + 4;
@@ -207,13 +210,48 @@ public final class EncodePreviewPanel {
             mouseY);
     }
 
-    /** The button's own explanation: what a click does, what shift does, and whether the network already has it. */
-    private static List<String> textLines(boolean present) {
-        List<String> lines = new ArrayList<>(3);
+    /**
+     * The button's own explanation: what a click does, what shift does, what Ctrl offers, and whether the network
+     * already has it.
+     *
+     * <p>
+     * The Ctrl line only appears on a page it would actually change: a GregTech page whose recipe keeps an input, or
+     * one
+     * the toolkit's reset mode would add an empty circuit to. Everywhere else the gesture would write the very pattern
+     * already shown, and a hint about it would only add noise.
+     * </p>
+     */
+    private static List<String> textLines(boolean present, NeiEncodeButtons.Hover hover) {
+        List<String> lines = new ArrayList<>(4);
         lines.add(EnumChatFormatting.AQUA + translate("nei.neipattern.encode.tooltip"));
         lines.add(EnumChatFormatting.GRAY + translate("nei.neipattern.encode.tooltip.shift"));
+        String hint = circuitHint(hover);
+        if (hint != null) lines.add(hint);
         if (present) lines.add(EnumChatFormatting.GREEN + translate("nei.neipattern.encode.tooltip.present"));
         return lines;
+    }
+
+    /**
+     * The Ctrl line for this page, or null when the gesture would write the same pattern anyway.
+     *
+     * <p>
+     * The wording follows the toolkit's mode rather than what this one page did: "add an empty circuit when there is no
+     * NC input" is a property of the mode, and a page that already has such an input still belongs to it.
+     * </p>
+     */
+    private static String circuitHint(NeiEncodeButtons.Hover hover) {
+        if (hover == null) return null;
+        EncodeRecipe.Variant wanted = NeiEncodeButtons.circuitsVariant();
+        if (wanted == EncodeRecipe.Variant.PLAIN) return null;
+        EncodePreview circuits = EncodePreview.of(hover.gui, hover.index, wanted);
+        if (circuits == null || !circuits.converted) return null;
+        boolean active = hover.variant != EncodeRecipe.Variant.PLAIN;
+        boolean reset = wanted == EncodeRecipe.Variant.CIRCUITS_WITH_RESET;
+        String key;
+        if (active)
+            key = reset ? "nei.neipattern.encode.tooltip.ctrl.held.reset" : "nei.neipattern.encode.tooltip.ctrl.held";
+        else key = reset ? "nei.neipattern.encode.tooltip.ctrl.reset" : "nei.neipattern.encode.tooltip.ctrl";
+        return (active ? EnumChatFormatting.AQUA : EnumChatFormatting.GRAY) + translate(key);
     }
 
     private static void drawLines(FontRenderer font, int left, int top, int width, int height, List<String> lines) {
@@ -276,9 +314,19 @@ public final class EncodePreviewPanel {
         }
     }
 
-    /** The amount the pattern stores: plain digits up to a thousand, then the short form AE2 itself uses. */
+    /**
+     * The amount the pattern stores, for the cells NEI does not label by itself.
+     *
+     * <p>
+     * A fluid icon already carries its own amount: NEI's fluid display draws it in the corner of the icon, unit
+     * included
+     * ({@code codechicken.nei.item.FluidDisplayRenderer}). Labelling it here as well would print the same number twice,
+     * once in each corner of the cell, so fluids are left to that renderer.
+     * </p>
+     */
     static String label(EncodePreview.Slot slot) {
-        if (slot.amount <= 1L && !slot.fluid) return "";
+        if (slot.fluid) return "";
+        if (slot.amount <= 1L) return "";
         long amount = slot.amount;
         if (amount < 1000L) return Long.toString(amount);
         if (amount < 10_000L)

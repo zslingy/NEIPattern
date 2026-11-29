@@ -7,8 +7,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.entity.player.EntityPlayerMP;
 
 import com.yg.neipattern.platform.ae2.encode.NeiEncodeService;
-import com.yg.neipattern.platform.ae2.encode.PatternPresence;
+import com.yg.neipattern.platform.ae2.encode.PagePresence;
+import com.yg.neipattern.platform.ae2.encode.TerminalOptions;
 import com.yg.neipattern.recipe.EncodeRecipe;
+import com.yg.neipattern.recipe.PageDescriptor;
 
 import cpw.mods.fml.common.network.ByteBufUtils;
 import cpw.mods.fml.common.network.NetworkRegistry;
@@ -23,10 +25,11 @@ import io.netty.buffer.ByteBuf;
  * Recipe-page encode protocol.
  *
  * <p>
- * A page holds up to 81 ingredient slots, which does not fit one 1.7.10 custom payload, so a request is split into
- * parts. Part 0 carries the route evidence; every part carries a slice of rows. The server assembles the whole draft
- * before it encodes anything, and a part that arrives out of order discards the unfinished request instead of
- * producing a half-filled pattern.
+ * Three kinds of traffic share it. An encode request carries the page as the player sees it, split into parts because a
+ * page holds up to 81 ingredient slots and does not fit one 1.7.10 custom payload. A page descriptor carries the whole
+ * groups of alternatives, which is what the option buttons need and what the server needs to decide which
+ * representative to write. A presence question carries only page keys, because NEI redraws every frame and the answer
+ * must not cost a page payload per frame.
  * </p>
  */
 public final class NeiEncodePackets {
@@ -36,8 +39,17 @@ public final class NeiEncodePackets {
 
     public static final byte STATUS_ENCODED = 0, STATUS_UPLOADED = 1, STATUS_ERROR = 2;
 
-    /** Signatures asked about in one presence query; a recipe page never shows more at once. */
-    public static final int MAX_SIGNATURES = 16;
+    /** Pages asked about in one presence query; a recipe page never shows more at once. */
+    public static final int MAX_PAGES_PER_QUERY = 16;
+
+    /** The highlight mask is a fixed number of 64-bit words so its wire form cannot depend on the page's slot count. */
+    public static final int MASK_WORDS = 2;
+
+    /** Request flag bits. */
+    public static final byte FLAG_REFINE = 1, FLAG_CRAFTABLE_FIRST = 2, FLAG_SUBSTITUTION = 4, FLAG_BE_SUBSTITUTION = 8;
+
+    /** A page descriptor larger than this is trimmed down before it is sent; the 1.7.10 payload cap is 32 KiB. */
+    private static final int MAX_DESCRIPTOR_BYTES = 20_000;
 
     private static final SimpleNetworkWrapper CHANNEL = NetworkRegistry.INSTANCE.newSimpleChannel("neipattern_encode");
     private static final Map<UUID, Partial> PARTIALS = new ConcurrentHashMap<>();
@@ -53,6 +65,8 @@ public final class NeiEncodePackets {
         CHANNEL.registerMessage(ResultHandler.class, Result.class, 1, Side.CLIENT);
         CHANNEL.registerMessage(PresenceQueryHandler.class, PresenceQuery.class, 2, Side.SERVER);
         CHANNEL.registerMessage(PresenceReplyHandler.class, PresenceReply.class, 3, Side.CLIENT);
+        CHANNEL.registerMessage(PageInfoHandler.class, PageInfo.class, 4, Side.SERVER);
+        CHANNEL.registerMessage(TerminalToggleHandler.class, TerminalToggle.class, 5, Side.SERVER);
     }
 
     public static int nextSequence() {
@@ -71,17 +85,21 @@ public final class NeiEncodePackets {
     public static void forget(UUID player) {
         PARTIALS.remove(player);
         PresenceQueryHandler.forget(player);
+        PagePresence.forget(player);
     }
 
     public static void clear() {
         PARTIALS.clear();
         PresenceQueryHandler.clear();
+        PagePresence.clear();
     }
 
     public static final class Request implements IMessage {
 
         public int sequence, part, parts;
         public boolean upload;
+        public long pageKey;
+        public byte flags;
         public final EncodeRecipe recipe = new EncodeRecipe();
         public int inputFrom, inputTo, outputFrom, outputTo, inputTotal, outputTotal;
 
@@ -105,7 +123,11 @@ public final class NeiEncodePackets {
                 throw new IllegalArgumentException("Invalid input slice");
             if (outputTo < outputFrom || outputTo > EncodeRecipe.MAX_OUTPUTS || outputFrom > EncodeRecipe.MAX_OUTPUTS)
                 throw new IllegalArgumentException("Invalid output slice");
-            if (part == 0) recipe.readHeader(buf);
+            if (part == 0) {
+                pageKey = buf.readLong();
+                flags = buf.readByte();
+                recipe.readHeader(buf);
+            }
             recipe.readInputs(buf, inputTotal);
             recipe.readOutputs(buf, outputTotal);
         }
@@ -122,7 +144,11 @@ public final class NeiEncodePackets {
             buf.writeShort(inputTo);
             buf.writeShort(outputFrom);
             buf.writeShort(outputTo);
-            if (part == 0) recipe.writeHeader(buf);
+            if (part == 0) {
+                buf.writeLong(pageKey);
+                buf.writeByte(flags);
+                recipe.writeHeader(buf);
+            }
             recipe.writeInputs(buf, inputFrom, inputTo);
             recipe.writeOutputs(buf, outputFrom, outputTo);
         }
@@ -138,8 +164,10 @@ public final class NeiEncodePackets {
             if (complete == null) return null;
             int sequence = message.sequence;
             boolean upload = message.upload;
+            long pageKey = message.pageKey;
+            byte flags = message.flags;
             ServerTasks.captureSession()
-                .execute(() -> NeiEncodeService.handle(player, sequence, complete, upload));
+                .execute(() -> NeiEncodeService.handle(player, sequence, complete, upload, pageKey, flags));
             return null;
         }
 
@@ -184,6 +212,8 @@ public final class NeiEncodePackets {
         public String message = "";
         public String target = "";
         public int x, y, z;
+        /** Fingerprint of the pattern this request actually wrote; zero when nothing was written. */
+        public long signature;
 
         public Result() {}
 
@@ -202,6 +232,7 @@ public final class NeiEncodePackets {
             x = buf.readInt();
             y = buf.readInt();
             z = buf.readInt();
+            signature = buf.readLong();
         }
 
         @Override
@@ -213,6 +244,7 @@ public final class NeiEncodePackets {
             buf.writeInt(x);
             buf.writeInt(y);
             buf.writeInt(z);
+            buf.writeLong(signature);
         }
 
         private static String read(ByteBuf buf, int limit) {
@@ -231,6 +263,62 @@ public final class NeiEncodePackets {
         }
     }
 
+    /**
+     * The page as the client read it, sent when the page or the alternative NEI is drawing changes.
+     *
+     * <p>
+     * A page with huge groups of alternatives could exceed one payload, so the client trims the groups and resends
+     * rather than splitting: a descriptor is only a hint for the buttons, and a trimmed one still answers correctly for
+     * the alternatives that stayed.
+     * </p>
+     */
+    public static final class PageInfo implements IMessage {
+
+        public byte[] payload = new byte[0];
+
+        public PageInfo() {}
+
+        public PageInfo(byte[] payload) {
+            this.payload = payload == null ? new byte[0] : payload;
+        }
+
+        @Override
+        public void fromBytes(ByteBuf buf) {
+            int length = buf.readUnsignedShort();
+            if (length > MAX_DESCRIPTOR_BYTES) throw new IllegalArgumentException("Page descriptor too large");
+            payload = new byte[length];
+            buf.readBytes(payload);
+        }
+
+        @Override
+        public void toBytes(ByteBuf buf) {
+            int length = Math.min(payload.length, MAX_DESCRIPTOR_BYTES);
+            buf.writeShort(length);
+            buf.writeBytes(payload, 0, length);
+        }
+    }
+
+    public static final class PageInfoHandler implements IMessageHandler<PageInfo, IMessage> {
+
+        @Override
+        public IMessage onMessage(PageInfo message, MessageContext context) {
+            final EntityPlayerMP player = context.getServerHandler().playerEntity;
+            if (player == null || message.payload.length == 0) return null;
+            final byte[] payload = message.payload.clone();
+            // Descriptors live next to the catalog the answer comes from, on the server thread.
+            ServerTasks.captureSession()
+                .execute(() -> {
+                    try {
+                        io.netty.buffer.ByteBuf buf = io.netty.buffer.Unpooled.wrappedBuffer(payload);
+                        PagePresence.store(player, PageDescriptor.read(buf));
+                    } catch (RuntimeException malformed) {
+                        // A malformed descriptor only means the button keeps its colour; never break the connection.
+                    }
+                });
+            return null;
+        }
+    }
+
     public static void presenceQuery(PresenceQuery message) {
         CHANNEL.sendToServer(message);
     }
@@ -239,37 +327,56 @@ public final class NeiEncodePackets {
         CHANNEL.sendTo(message, player);
     }
 
-    /** Asks which of up to {@link #MAX_SIGNATURES} recipes the player's network already holds a pattern for. */
+    public static void pageInfo(PageInfo message) {
+        CHANNEL.sendToServer(message);
+    }
+
+    public static void terminalToggle(TerminalToggle message) {
+        CHANNEL.sendToServer(message);
+    }
+
+    /** Asks which of up to {@link #MAX_PAGES_PER_QUERY} pages the player's network already holds a pattern for. */
     public static final class PresenceQuery implements IMessage {
 
         public int sequence;
-        public long[] signatures = new long[0];
+        public long[] pageKeys = new long[0];
+        public byte flags;
+        /** Index into {@link #pageKeys} whose ingredient slots should be answered with a highlight mask, or -1. */
+        public byte hovered = -1;
 
         public PresenceQuery() {}
 
         @Override
         public void fromBytes(ByteBuf buf) {
             sequence = buf.readInt();
+            flags = buf.readByte();
+            hovered = buf.readByte();
             int count = buf.readUnsignedByte();
-            if (count > MAX_SIGNATURES) throw new IllegalArgumentException("Too many signatures: " + count);
-            signatures = new long[count];
-            for (int index = 0; index < count; index++) signatures[index] = buf.readLong();
+            if (count > MAX_PAGES_PER_QUERY) throw new IllegalArgumentException("Too many pages: " + count);
+            pageKeys = new long[count];
+            for (int index = 0; index < count; index++) pageKeys[index] = buf.readLong();
         }
 
         @Override
         public void toBytes(ByteBuf buf) {
             buf.writeInt(sequence);
-            int count = signatures == null ? 0 : Math.min(signatures.length, MAX_SIGNATURES);
+            buf.writeByte(flags);
+            buf.writeByte(hovered);
+            int count = pageKeys == null ? 0 : Math.min(pageKeys.length, MAX_PAGES_PER_QUERY);
             buf.writeByte(count);
-            for (int index = 0; index < count; index++) buf.writeLong(signatures[index]);
+            for (int index = 0; index < count; index++) buf.writeLong(pageKeys[index]);
         }
     }
 
-    /** The answer, one flag per asked signature, in the same order. */
+    /** The answer: one flag pair per asked page, plus the mask for the page the mouse was over. */
     public static final class PresenceReply implements IMessage {
 
         public int sequence;
         public boolean[] present = new boolean[0];
+        /** False when the server has no descriptor for that key yet, so the client can send it again. */
+        public boolean[] known = new boolean[0];
+        public boolean hasMask;
+        public long[] mask = new long[2];
 
         public PresenceReply() {}
 
@@ -277,17 +384,35 @@ public final class NeiEncodePackets {
         public void fromBytes(ByteBuf buf) {
             sequence = buf.readInt();
             int count = buf.readUnsignedByte();
-            if (count > MAX_SIGNATURES) throw new IllegalArgumentException("Too many presence flags: " + count);
+            if (count > MAX_PAGES_PER_QUERY) throw new IllegalArgumentException("Too many presence flags: " + count);
             present = new boolean[count];
-            for (int index = 0; index < count; index++) present[index] = buf.readBoolean();
+            known = new boolean[count];
+            for (int index = 0; index < count; index++) {
+                byte flags = buf.readByte();
+                present[index] = (flags & 1) != 0;
+                known[index] = (flags & 2) != 0;
+            }
+            hasMask = buf.readBoolean();
+            mask = new long[MASK_WORDS];
+            if (hasMask) for (int index = 0; index < MASK_WORDS; index++) mask[index] = buf.readLong();
         }
 
         @Override
         public void toBytes(ByteBuf buf) {
             buf.writeInt(sequence);
-            int count = present == null ? 0 : Math.min(present.length, MAX_SIGNATURES);
+            int count = present == null ? 0 : Math.min(present.length, MAX_PAGES_PER_QUERY);
             buf.writeByte(count);
-            for (int index = 0; index < count; index++) buf.writeBoolean(present[index]);
+            for (int index = 0; index < count; index++) {
+                byte flags = (byte) ((present[index] ? 1 : 0)
+                    | (known != null && index < known.length && known[index] ? 2 : 0));
+                buf.writeByte(flags);
+            }
+            buf.writeBoolean(hasMask);
+            // The mask is always two words on the wire, whatever the page's slot count produced, so the reader and the
+            // writer can never disagree about its length.
+            if (hasMask) for (int index = 0; index < MASK_WORDS; index++) {
+                buf.writeLong(mask == null || index >= mask.length ? 0L : mask[index]);
+            }
         }
     }
 
@@ -302,21 +427,36 @@ public final class NeiEncodePackets {
             final EntityPlayerMP player = context.getServerHandler().playerEntity;
             if (player == null) return null;
             final int sequence = message.sequence;
-            final long[] signatures = message.signatures == null ? new long[0] : message.signatures.clone();
+            final long[] keys = message.pageKeys == null ? new long[0] : message.pageKeys.clone();
+            final byte flags = message.flags;
+            final int hovered = message.hovered;
             // Reading the grid runs on the server thread: a network is not safe to inspect from the netty thread.
             ServerTasks.captureSession()
-                .execute(() -> answer(player, sequence, signatures));
+                .execute(() -> answer(player, sequence, keys, flags, hovered));
             return null;
         }
 
-        private static void answer(EntityPlayerMP player, int sequence, long[] signatures) {
+        private static void answer(EntityPlayerMP player, int sequence, long[] keys, byte flags, int hovered) {
             long now = player.worldObj == null ? 0L : player.worldObj.getTotalWorldTime();
             Long last = LAST_QUERY.get(player.getUniqueID());
             if (last != null && now - last < MIN_GAP_TICKS) return;
             LAST_QUERY.put(player.getUniqueID(), now);
             PresenceReply reply = new PresenceReply();
             reply.sequence = sequence;
-            reply.present = PatternPresence.check(player, signatures);
+            reply.present = new boolean[keys.length];
+            reply.known = new boolean[keys.length];
+            boolean refine = (flags & FLAG_REFINE) != 0;
+            boolean craftableFirst = (flags & FLAG_CRAFTABLE_FIRST) != 0;
+            for (int index = 0; index < keys.length; index++) {
+                boolean wantMask = hovered == index;
+                PagePresence.Answer answer = PagePresence.answer(player, keys[index], refine, craftableFirst, wantMask);
+                reply.present[index] = answer.present;
+                reply.known[index] = answer.known;
+                if (wantMask && answer.mask != null) {
+                    reply.hasMask = true;
+                    reply.mask = answer.mask;
+                }
+            }
             presenceReply(player, reply);
         }
 
@@ -334,6 +474,46 @@ public final class NeiEncodePackets {
         @Override
         public IMessage onMessage(PresenceReply message, MessageContext context) {
             com.yg.neipattern.platform.nei.encode.NeiEncodeClient.presence(message);
+            return null;
+        }
+    }
+
+    /** One of the two pattern-terminal switches, toggled from a recipe page. */
+    public static final class TerminalToggle implements IMessage {
+
+        public byte which;
+        public boolean value;
+
+        public TerminalToggle() {}
+
+        public TerminalToggle(byte which, boolean value) {
+            this.which = which;
+            this.value = value;
+        }
+
+        @Override
+        public void fromBytes(ByteBuf buf) {
+            which = buf.readByte();
+            value = buf.readBoolean();
+        }
+
+        @Override
+        public void toBytes(ByteBuf buf) {
+            buf.writeByte(which);
+            buf.writeBoolean(value);
+        }
+    }
+
+    public static final class TerminalToggleHandler implements IMessageHandler<TerminalToggle, IMessage> {
+
+        @Override
+        public IMessage onMessage(TerminalToggle message, MessageContext context) {
+            final EntityPlayerMP player = context.getServerHandler().playerEntity;
+            if (player == null) return null;
+            final byte which = message.which;
+            final boolean value = message.value;
+            ServerTasks.captureSession()
+                .execute(() -> TerminalOptions.set(player, which, value));
             return null;
         }
     }

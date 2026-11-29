@@ -5,27 +5,33 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 
+import appeng.api.networking.crafting.ICraftingPatternDetails;
 import appeng.api.storage.data.IAEItemStack;
+import appeng.api.storage.data.IAEStack;
 
 /**
  * Content fingerprint of a recipe or of an encoded pattern.
  *
  * <p>
- * Both sides of the presence check must agree exactly, so this is the only place that decides what "the same
- * pattern" means: the item identity (registry name, damage, full NBT), the amount, and nothing else. Fluids are left
- * out because AE2's {@code ICraftingPatternDetails} only exposes item stacks; a recipe that differs only in fluids is
- * therefore treated as the same pattern by the hint.
+ * Both sides of the presence check must agree exactly, so this is the only place that decides what "the same pattern"
+ * means: the item identity (registry name, damage, full NBT) and the total amount of each item. Equal items are
+ * counted together because AE2 condenses a stored pattern when it reads it: a recipe that lists the same item in two
+ * slots would otherwise fingerprint differently from the pattern written out of it.
  * </p>
  *
  * <p>
- * The slot order is dropped on purpose. NEI reads a page in its own order and AE2 stores a pattern in slot order, so
- * keeping it would silently hide patterns that do exist. {@link #NONE} is never a real signature.
+ * Fluids are left out on both sides. A recipe page keeps them apart from items, while a stored pattern hands them back
+ * as fluid stacks, so there is no single form both sides could compare; two recipes that differ only in fluids are
+ * therefore treated as the same pattern by the hint. Slot order is dropped for the same reason: NEI reads a page in its
+ * own order. {@link #NONE} is never a real signature.
  * </p>
  */
 public final class PatternSignature {
@@ -36,35 +42,44 @@ public final class PatternSignature {
 
     public static long ofRecipe(EncodeRecipe recipe) {
         if (recipe == null) return NONE;
-        List<String> inputs = new ArrayList<>();
-        for (DraftStack stack : recipe.inputs) add(inputs, stack);
-        List<String> outputs = new ArrayList<>();
-        for (DraftStack stack : recipe.outputs) add(outputs, stack);
-        return digest(inputs, outputs);
+        return digest(items(recipe.inputs), items(recipe.outputs));
     }
 
-    public static long ofPattern(IAEItemStack[] inputs, IAEItemStack[] outputs) {
-        List<String> in = new ArrayList<>();
-        if (inputs != null) for (IAEItemStack stack : inputs) add(in, stack);
-        List<String> out = new ArrayList<>();
-        if (outputs != null) for (IAEItemStack stack : outputs) add(out, stack);
-        return digest(in, out);
+    /** The same fingerprint from two resolved slot lists, for the server's policy-rewritten page. */
+    public static long ofStacks(List<DraftStack> inputs, List<DraftStack> outputs) {
+        return digest(items(inputs), items(outputs));
     }
 
-    private static void add(List<String> tokens, DraftStack stack) {
-        if (stack == null || stack.kind != DraftStack.ITEM || stack.item == null) return;
-        tokens.add(token(stack.item, stack.amount));
+    /** Fingerprint of a stored pattern, read the way AE2 hands it out: condensed, fluids as their own stacks. */
+    public static long ofPattern(ICraftingPatternDetails details) {
+        if (details == null) return NONE;
+        return digest(items(details.getCondensedAEInputs()), items(details.getCondensedAEOutputs()));
     }
 
-    private static void add(List<String> tokens, IAEItemStack stack) {
-        if (stack == null) return;
-        ItemStack item = stack.getItemStack();
-        if (item == null || item.getItem() == null) return;
-        long amount = stack.getStackSize();
-        tokens.add(token(item, (int) Math.max(1L, Math.min(amount, Integer.MAX_VALUE))));
+    private static Map<String, Long> items(List<DraftStack> stacks) {
+        Map<String, Long> tokens = new HashMap<>();
+        if (stacks == null) return tokens;
+        for (DraftStack stack : stacks) {
+            if (stack == null || stack.kind != DraftStack.ITEM || stack.item == null) continue;
+            tokens.merge(itemToken(stack.item), (long) Math.max(1, stack.amount), Long::sum);
+        }
+        return tokens;
     }
 
-    private static String token(ItemStack stack, int amount) {
+    private static Map<String, Long> items(IAEStack<?>[] stacks) {
+        Map<String, Long> tokens = new HashMap<>();
+        if (stacks == null) return tokens;
+        for (IAEStack<?> stack : stacks) {
+            if (!(stack instanceof IAEItemStack)) continue;
+            ItemStack item = ((IAEItemStack) stack).getItemStack();
+            if (item == null || item.getItem() == null) continue;
+            tokens.merge(itemToken(item), Math.max(1L, stack.getStackSize()), Long::sum);
+        }
+        return tokens;
+    }
+
+    /** Item identity as this class compares it: registry name, damage and the full NBT hash. */
+    public static String itemToken(ItemStack stack) {
         Item item = stack.getItem();
         Object name;
         try {
@@ -74,19 +89,22 @@ public final class PatternSignature {
         }
         NBTTagCompound tag = stack.stackTagCompound;
         int nbt = tag == null ? 0 : tag.hashCode();
-        return "i:" + name + ':' + stack.getItemDamage() + 'x' + amount + '#' + Integer.toHexString(nbt);
+        return "i:" + name + ':' + stack.getItemDamage() + '#' + Integer.toHexString(nbt);
     }
 
-    private static long digest(List<String> inputs, List<String> outputs) {
+    /** Fluid identity; only the comparison helpers use it, the fingerprint itself stays item-only. */
+    public static String fluidToken(net.minecraftforge.fluids.FluidStack stack) {
+        if (stack == null) return "f:null";
+        String name = net.minecraftforge.fluids.FluidRegistry.getFluidName(stack.getFluid());
+        return "f:" + name;
+    }
+
+    private static long digest(Map<String, Long> inputs, Map<String, Long> outputs) {
         if (inputs.isEmpty() && outputs.isEmpty()) return NONE;
-        Collections.sort(inputs);
-        Collections.sort(outputs);
         StringBuilder text = new StringBuilder(160);
-        for (String token : inputs) text.append(token)
-            .append('\u0001');
+        append(text, inputs);
         text.append('\u0002');
-        for (String token : outputs) text.append(token)
-            .append('\u0001');
+        append(text, outputs);
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256")
                 .digest(
@@ -99,5 +117,14 @@ public final class PatternSignature {
             return text.toString()
                 .hashCode() & 0xFFFFFFFFL;
         }
+    }
+
+    private static void append(StringBuilder text, Map<String, Long> tokens) {
+        List<String> keys = new ArrayList<>(tokens.keySet());
+        Collections.sort(keys);
+        for (String key : keys) text.append(key)
+            .append('x')
+            .append(tokens.get(key))
+            .append('\u0001');
     }
 }

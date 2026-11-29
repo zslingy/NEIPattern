@@ -174,11 +174,19 @@ public final class PatternTargetSelector {
                 && !evaluation.match.routeSignature.isEmpty()) unverified.add(evaluation);
             else if ("gui.neipattern.pattern_upload.reason.circuit_unknown".equals(reason)) unknownSelector = true;
         }
+        // A pattern carrying programming circuits only runs on a receiver that can program selectors. A receiver
+        // without one rejects the pattern itself, so its "unverified" state is noise that would drown the real answer -
+        // and two such receivers would otherwise turn "no receiver can program this" into "the route is ambiguous".
+        String programmingOnly = needsProgramming(sorted);
         // Bindable but unproven receivers must not make a verified route ambiguous.
         // Keep the existing unverified fallback only when no receiver proves the route.
         if (routes.isEmpty()) {
             if (inspectionFailure != null) return new AutoChoice(null, inspectionFailure);
             if (unknownSelector) return new AutoChoice(null, "gui.neipattern.pattern_upload.reason.circuit_unknown");
+            if (programmingOnly != null) {
+                unverified.removeIf(evaluation -> !evaluation.match.programmingCover);
+                if (unverified.isEmpty()) return new AutoChoice(null, programmingOnly);
+            }
             routes = unverified;
         }
         if (routes.isEmpty()) {
@@ -230,6 +238,21 @@ public final class PatternTargetSelector {
     private static boolean hasDuplicate(List<Evaluation> evaluations) {
         for (Evaluation evaluation : evaluations) if (evaluation.state == SlotState.DUPLICATE) return true;
         return false;
+    }
+
+    /**
+     * The "this pattern needs a receiver that can program selectors" reason, or null when no receiver said so.
+     *
+     * <p>
+     * That reason is only produced when the pattern carries programming circuits and the receiver cannot write them
+     * into the machine, so its presence means a plain receiver has already rejected the pattern for the right reason.
+     * </p>
+     */
+    private static String needsProgramming(List<Evaluation> evaluations) {
+        for (Evaluation evaluation : evaluations)
+            if ("gui.neipattern.pattern_upload.reason.needs_programming".equals(evaluation.match.reason))
+                return evaluation.match.reason;
+        return null;
     }
 
     private static AutoChoice bound(List<Evaluation> sorted, PatternUploadMappings.Mapping mapping) {

@@ -38,3 +38,5 @@ layout.json
 /libs/
 # Local reference checkout of the mod this feature was extracted from.
 /参考/
+# Scratch extraction and icon previews used while developing.
+/.research/

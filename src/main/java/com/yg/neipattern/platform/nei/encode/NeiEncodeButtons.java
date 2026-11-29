@@ -15,7 +15,11 @@ import org.lwjgl.input.Keyboard;
 import org.lwjgl.opengl.GL11;
 
 import com.yg.neipattern.Config;
+import com.yg.neipattern.compat.proghatches.circuit.ProgrammingCircuit;
+import com.yg.neipattern.compat.proghatches.circuit.ProgrammingToolkit;
 import com.yg.neipattern.recipe.EncodeRecipe;
+import com.yg.neipattern.recipe.PageDescriptor;
+import com.yg.neipattern.recipe.PatternSignature;
 
 import codechicken.nei.NEIClientConfig;
 import codechicken.nei.recipe.GuiRecipe;
@@ -33,7 +37,8 @@ import codechicken.nei.recipe.IRecipeHandler;
  *
  * <p>
  * The button is blue when the player's network already holds a pattern for that recipe. That answer comes from the
- * server, so hovering changes nothing but the pattern preview drawn at the pointer: the colour means one thing only.
+ * server, so hovering changes nothing but the pattern preview drawn at the pointer: the colour means one thing only. A
+ * successful upload paints it blue at once and the next scan confirms it.
  * </p>
  */
 public final class NeiEncodeButtons {
@@ -66,10 +71,13 @@ public final class NeiEncodeButtons {
 
         public final GuiRecipe<?> gui;
         public final int index;
+        /** The variant this page is drawn as, so the preview reads the same pattern the click would write. */
+        public final EncodeRecipe.Variant variant;
 
-        private Hover(GuiRecipe<?> gui, int index) {
+        private Hover(GuiRecipe<?> gui, int index, EncodeRecipe.Variant variant) {
             this.gui = gui;
             this.index = index;
+            this.variant = variant;
         }
     }
 
@@ -84,15 +92,31 @@ public final class NeiEncodeButtons {
         if (handler == null) return;
         int anchorY = anchorY(info);
         int mouseOver = hit(gui, anchorY);
+        EncodeRecipe.Variant variant = currentVariant();
         for (int index : indices(gui)) {
             if (!NeiRecipeReader.hasRecipe(handler, index)) continue;
             Point origin = gui.getRecipePosition(index);
             if (origin == null || origin.x == 0 && origin.y == 0) continue;
-            long signature = RecipeSignatures.of(gui, index);
-            boolean present = NeiEncodeClient.present(signature);
-            if (!present) NeiEncodeClient.want(signature);
+            PageDescriptor page = PageDescriptors.of(gui, index, variant);
+            long pageKey = page == null ? PatternSignature.NONE : page.key;
+            // The ingredients are marked only while the pointer rests on this page's own encode button: a page that is
+            // merely on screen stays unmarked, and the mark cannot blink because nothing about it depends on time.
+            boolean markIngredients = index == mouseOver;
+            boolean present = NeiEncodeClient.present(pageKey);
+            // Asked every frame: the client keeps the last answer while it is fresh and re-checks it afterwards. Asking
+            // only while the button was white would leave a blue one blue forever, even after the pattern was removed.
+            NeiEncodeClient.want(pageKey, page, markIngredients);
+            if (markIngredients && page != null && EncodeSettings.highlight()) {
+                SlotHighlights.draw(
+                    origin.x,
+                    origin.y,
+                    page,
+                    NeiEncodeClient.mask(pageKey),
+                    info == null ? 0 : info.getWidth(),
+                    info == null ? 0 : info.getHeight());
+            }
             int x = origin.x + ANCHOR_X, y = origin.y + anchorY;
-            if (index == mouseOver) hovered = new Hover(gui, index);
+            if (index == mouseOver) hovered = new Hover(gui, index, variant);
             drawButton(x, y, present);
         }
     }
@@ -105,28 +129,75 @@ public final class NeiEncodeButtons {
         long now = System.currentTimeMillis();
         if (now - lastClickAt < CLICK_COOLDOWN_MILLIS) return true;
         lastClickAt = now;
-        IRecipeHandler handler = gui.getHandler();
-        EncodeRecipe draft;
-        try {
-            draft = NeiRecipeReader.read(handler, index);
-        } catch (RuntimeException | LinkageError unreadable) {
-            draft = null;
+        EncodeRecipe.Variant variant = EncodeRecipe.Variant.PLAIN;
+        if (ctrlDown() && Config.neiEncodeProgrammingCircuit && ProgrammingCircuit.isAvailable()) {
+            variant = circuitsVariant();
+            if (variant == EncodeRecipe.Variant.PLAIN) {
+                message("chat.neipattern.encode.need_toolkit", EnumChatFormatting.RED);
+                return true;
+            }
         }
+        EncodeRecipe draft = PageDescriptors.draft(gui, index, variant);
         if (draft == null || !draft.isEncodable()) {
             message("chat.neipattern.encode.failed", EnumChatFormatting.RED);
             return true;
         }
-        NeiEncodeClient.send(
-            draft,
-            Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT),
-            RecipeSignatures.of(gui, index));
+        PageDescriptor page = PageDescriptors.of(gui, index, variant);
+        long pageKey = page == null ? PatternSignature.NONE : page.key;
+        // Register the descriptor first, so the server applies the same representative choice the colour already
+        // answered with. Both messages travel on one channel, in order.
+        NeiEncodeClient.want(pageKey, page, true);
+        NeiEncodeClient
+            .send(draft, Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT), pageKey);
         return true;
     }
 
-    /** Same stacking NEI uses for its overlay and favourite buttons, one step higher. */
+    private static boolean ctrlDown() {
+        return Keyboard.isKeyDown(Keyboard.KEY_LCONTROL) || Keyboard.isKeyDown(Keyboard.KEY_RCONTROL);
+    }
+
+    /**
+     * The variant the button and the preview use right now: the circuit one only while Ctrl is held and the carried
+     * toolkit asks for it, otherwise the page exactly as NEI draws it.
+     */
+    public static EncodeRecipe.Variant currentVariant() {
+        return ctrlDown() ? circuitsVariant() : EncodeRecipe.Variant.PLAIN;
+    }
+
+    /**
+     * The variant the carried toolkit asks for, or {@link EncodeRecipe.Variant#PLAIN} when it is absent, disabled or
+     * the feature is switched off.
+     *
+     * <p>
+     * The toolkit answers for itself: carrying it in the inventory, a baubles slot or Tinker's armour slots is what
+     * makes the mode readable, and mode 0 (disabled) is indistinguishable from not carrying it.
+     * </p>
+     */
+    public static EncodeRecipe.Variant circuitsVariant() {
+        if (!Config.neiEncodeProgrammingCircuit || !ProgrammingToolkit.isAvailable()) return EncodeRecipe.Variant.PLAIN;
+        switch (ProgrammingToolkit.mode()) {
+            case ProgrammingToolkit.CONVERT:
+                return EncodeRecipe.Variant.CIRCUITS;
+            case ProgrammingToolkit.CONVERT_AND_RESET:
+                return EncodeRecipe.Variant.CIRCUITS_WITH_RESET;
+            default:
+                return EncodeRecipe.Variant.PLAIN;
+        }
+    }
+
+    /**
+     * Same stacking NEI uses for its overlay and favourite buttons, one step higher.
+     *
+     * <p>
+     * NEI places those buttons at {@code h - 18} where {@code h} is the recipe widget's height, and that height
+     * includes the handler's y-shift ({@code HandlerInfo.getYShift()}). The page origin this is added to already
+     * carries the same shift - {@code GuiRecipe.getRecipePosition} adds it - so adding it again here would push the
+     * button one shift too low. GregTech is the handler that makes this visible: it shifts every recipe page by 8.
+     * </p>
+     */
     static int anchorY(HandlerInfo info) {
         if (info == null) return 1;
-        int bottom = info.getHeight() + info.getYShift() - 18;
+        int bottom = info.getHeight() - 18;
         int y = bottom;
         if (info.getShowOverlayButton()) y -= STACK_STEP;
         if (favoritesEnabled() && info.getShowFavoritesButton()) y -= STACK_STEP;

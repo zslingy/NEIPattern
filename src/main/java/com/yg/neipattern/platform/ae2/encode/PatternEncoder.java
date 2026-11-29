@@ -5,7 +5,6 @@ import java.util.List;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.item.ItemStack;
 
-import com.yg.neipattern.Config;
 import com.yg.neipattern.recipe.DraftStack;
 import com.yg.neipattern.recipe.EncodeRecipe;
 
@@ -48,7 +47,8 @@ public final class PatternEncoder {
         }
     }
 
-    public static Result encode(EntityPlayerMP player, EncodeRecipe draft, IGrid grid, BaseActionSource actionSource) {
+    public static Result encode(EntityPlayerMP player, EncodeRecipe draft, IGrid grid, BaseActionSource actionSource,
+        boolean substitution, boolean beSubstitution) {
         if (draft == null || !draft.isEncodable()) return new Result(null, ERROR_FAILED);
         BlankPatterns.Source blank = BlankPatterns.find(player, grid, actionSource);
         if (blank == null) return new Result(null, ERROR_NO_BLANK);
@@ -58,8 +58,9 @@ public final class PatternEncoder {
         if (inputs < 1) return new Result(null, ERROR_FAILED);
         StubPatternTerminal terminal = new StubPatternTerminal(inputs, outputs);
         terminal.setCraftingRecipe(draft.crafting);
-        terminal.setSubstitution(Config.neiEncodeSubstitution);
-        terminal.setCanBeSubstitution(false);
+        // The two switches the recipe page shows; they are the pattern terminal's own flags, not a NEIPattern setting.
+        terminal.setSubstitution(substitution);
+        terminal.setCanBeSubstitution(beSubstitution);
         for (int slot = 0; slot < inputs; slot++) {
             DraftStack stack = slot < draft.inputs.size() ? draft.inputs.get(slot) : null;
             if (stack == null || stack.isEmpty()) continue;

@@ -5,14 +5,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.TreeSet;
 
-import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
-import net.minecraftforge.fluids.FluidStack;
-import net.minecraftforge.fluids.IFluidContainerItem;
 
 import com.yg.neipattern.platform.gt.NativeGregTech;
 import com.yg.neipattern.platform.gt.upload.GtEncodeRecipe;
 import com.yg.neipattern.platform.nei.NeiCategoryInfo;
+import com.yg.neipattern.platform.nei.PositionedStacks;
 import com.yg.neipattern.recipe.DraftStack;
 import com.yg.neipattern.recipe.EncodeRecipe;
 
@@ -47,8 +45,15 @@ public final class NeiRecipeReader {
         }
     }
 
-    /** Null when the page cannot be read as a pattern; the caller reports that as a failed action. */
-    public static EncodeRecipe read(IRecipeHandler handler, int recipeIndex) {
+    /**
+     * Null when the page cannot be read as a pattern; the caller reports that as a failed action.
+     *
+     * <p>
+     * The variant only reaches GregTech pages, which are the ones that mark an input as kept instead of consumed. Every
+     * other handler is read from the slots NEI draws, where such a mark does not exist.
+     * </p>
+     */
+    public static EncodeRecipe read(IRecipeHandler handler, int recipeIndex, EncodeRecipe.Variant variant) {
         if (handler == null || !hasRecipe(handler, recipeIndex)) return null;
         EncodeRecipe draft = new EncodeRecipe();
         NeiCategoryInfo.Route route = NeiCategoryInfo.route(handler, recipeIndex);
@@ -59,7 +64,7 @@ public final class NeiRecipeReader {
         draft.machineTypes = NeiCategoryInfo.machineTypes(handler, route.map);
 
         if (NativeGregTech.isAvailable() && GtEncodeRecipe.isSupported(handler)) {
-            EncodeRecipe gregTech = GtEncodeRecipe.read(handler, recipeIndex);
+            EncodeRecipe gregTech = GtEncodeRecipe.read(handler, recipeIndex, variant);
             if (gregTech != null) {
                 gregTech.recipeMapId = draft.recipeMapId;
                 gregTech.category = draft.category;
@@ -71,25 +76,41 @@ public final class NeiRecipeReader {
         }
 
         List<PositionedStack> inputs = handler.getIngredientStacks(recipeIndex);
-        if (isCrafting(handler)) {
-            List<DraftStack> grid = grid(inputs);
-            if (grid != null) {
-                draft.crafting = true;
-                draft.inputs = grid;
-                for (PositionedStack result : results(handler, recipeIndex)) draft.outputs.add(itemOf(result));
-                return draft.isEncodable() ? draft : null;
-            }
+        if (isCrafting(handler) && fillCraftingGrid(draft, inputs)) {
+            draft.crafting = true;
+            for (PositionedStack result : results(handler, recipeIndex)) addOutput(draft, result);
+            return draft.isEncodable() ? draft : null;
         }
         if (inputs != null) for (PositionedStack positioned : inputs) {
             if (draft.inputs.size() >= EncodeRecipe.MAX_INPUTS) break;
-            draft.inputs.add(stackOf(positioned));
+            addInput(draft, positioned);
         }
         for (PositionedStack result : results(handler, recipeIndex)) {
             if (draft.outputs.size() >= EncodeRecipe.MAX_OUTPUTS) break;
-            DraftStack stack = stackOf(result);
-            if (!stack.isEmpty()) draft.outputs.add(stack);
+            addOutput(draft, result);
         }
         return draft.isEncodable() ? draft : null;
+    }
+
+    /** One generic input slot: what NEI draws, plus the whole group it cycles through. */
+    private static void addInput(EncodeRecipe draft, PositionedStack positioned) {
+        int amount = PositionedStacks.amount(positioned);
+        draft.inputs.add(PositionedStacks.draftOf(positioned, amount));
+        draft.inputCandidates.add(PositionedStacks.candidatesOf(positioned));
+        draft.inputRects.add(rect(positioned));
+    }
+
+    /** One result slot; a page can draw several. */
+    private static void addOutput(EncodeRecipe draft, PositionedStack positioned) {
+        draft.outputs.add(itemOf(positioned));
+        draft.outputCandidates.add(PositionedStacks.candidatesOf(positioned));
+        draft.outputRects.add(rect(positioned));
+    }
+
+    private static int[] rect(PositionedStack positioned) {
+        if (positioned == null) return new int[] { 0, 0, 1, 1 };
+        return new int[] { positioned.relx, positioned.rely, Math.max(1, positioned.width),
+            Math.max(1, positioned.height) };
     }
 
     private static boolean isCrafting(IRecipeHandler handler) {
@@ -106,9 +127,14 @@ public final class NeiRecipeReader {
     /**
      * Places the ingredients of a crafting page into AE2's 3x3 grid by clustering their page coordinates, so no NEI
      * layout constant is hard-coded. Anything wider or taller than three rows or columns is not a crafting grid.
+     *
+     * <p>
+     * Each grid cell keeps the whole group of alternatives its slot cycles through, so the buttons can still treat a
+     * cell as "any of these" while the pattern keeps the position the shaped recipe needs.
+     * </p>
      */
-    private static List<DraftStack> grid(List<PositionedStack> inputs) {
-        if (inputs == null || inputs.isEmpty()) return null;
+    private static boolean fillCraftingGrid(EncodeRecipe draft, List<PositionedStack> inputs) {
+        if (inputs == null || inputs.isEmpty()) return false;
         TreeSet<Integer> columns = new TreeSet<>();
         TreeSet<Integer> rows = new TreeSet<>();
         for (PositionedStack positioned : inputs) {
@@ -116,65 +142,34 @@ public final class NeiRecipeReader {
             columns.add(positioned.relx);
             rows.add(positioned.rely);
         }
-        if (columns.isEmpty() || columns.size() > 3 || rows.size() > 3) return null;
+        if (columns.isEmpty() || columns.size() > 3 || rows.size() > 3) return false;
         DraftStack[] slots = new DraftStack[9];
+        List<DraftStack>[] candidates = new List[9];
+        int[][] rects = new int[9][];
         for (PositionedStack positioned : inputs) {
             if (positioned == null) continue;
-            DraftStack stack = stackOf(positioned);
+            int amount = PositionedStacks.amount(positioned);
+            DraftStack stack = PositionedStacks.draftOf(positioned, amount);
             if (stack.isEmpty()) continue;
             int slot = rows.headSet(positioned.rely)
                 .size() * 3 + columns.headSet(positioned.relx)
                     .size();
             if (slot < 0 || slot >= slots.length || slots[slot] != null) continue;
             slots[slot] = stack;
+            candidates[slot] = PositionedStacks.candidatesOf(positioned);
+            rects[slot] = rect(positioned);
         }
-        List<DraftStack> result = new ArrayList<>(9);
-        for (DraftStack slot : slots) result.add(slot == null ? DraftStack.empty() : slot);
-        return result;
+        for (int slot = 0; slot < slots.length; slot++) {
+            draft.inputs.add(slots[slot] == null ? DraftStack.empty() : slots[slot]);
+            draft.inputCandidates.add(candidates[slot] == null ? new ArrayList<>() : candidates[slot]);
+            draft.inputRects.add(rects[slot] == null ? new int[] { 0, 0, 1, 1 } : rects[slot]);
+        }
+        return true;
     }
 
-    private static DraftStack stackOf(PositionedStack positioned) {
-        if (positioned == null) return DraftStack.empty();
-        ItemStack shown = positioned.item;
-        if (shown == null && positioned.items != null)
-            for (ItemStack candidate : positioned.items) if (candidate != null && candidate.getItem() != null) {
-                shown = candidate;
-                break;
-            }
-        if (shown == null || shown.getItem() == null) return DraftStack.empty();
-        FluidStack fluid = fluidOf(shown);
-        if (fluid != null) return DraftStack.ofFluid(fluid);
-        return DraftStack.ofItem(shown);
-    }
-
+    /** A crafting result is always an item, even when the page draws it through a display. */
     private static DraftStack itemOf(PositionedStack positioned) {
-        if (positioned == null) return DraftStack.empty();
-        ItemStack shown = positioned.item;
-        if (shown == null && positioned.items != null)
-            for (ItemStack candidate : positioned.items) if (candidate != null && candidate.getItem() != null) {
-                shown = candidate;
-                break;
-            }
+        ItemStack shown = PositionedStacks.shown(positioned);
         return shown == null ? DraftStack.empty() : DraftStack.ofItem(shown);
-    }
-
-    /**
-     * NEI and Neo ECO draw a fluid as a pseudo item. Only those two display items are unpacked: a filled bucket or a
-     * fluid cell is a real item ingredient and must stay one.
-     */
-    private static FluidStack fluidOf(ItemStack stack) {
-        Item item = stack.getItem();
-        if (!(item instanceof IFluidContainerItem)) return null;
-        boolean display = item == codechicken.nei.item.ItemFluidDisplay.INSTANCE
-            || "cn.dancingsnow.neoecoae.platform.minecraft.FluidDisplayItem".equals(
-                item.getClass()
-                    .getName());
-        if (!display) return null;
-        try {
-            FluidStack fluid = ((IFluidContainerItem) item).getFluid(stack);
-            return fluid == null || fluid.getFluid() == null || fluid.amount <= 0 ? null : fluid;
-        } catch (RuntimeException unreadable) {
-            return null;
-        }
     }
 }
