@@ -84,8 +84,11 @@ public final class EncodePreview {
      * and for the circuit page while Ctrl is held, and the hint below the panel needs to know whether the circuit
      * variant would change anything at all. One page read per variant per {@link #LIFETIME_MILLIS} is the cost of that.
      * </p>
+     *
+     * @param preferred the alternatives the page is showing instead of the ones NEI cycles through, or null; they are
+     *                  what a click would encode, so the preview must show them too
      */
-    public static EncodePreview of(GuiRecipe<?> gui, int recipeIndex, EncodeRecipe.Variant variant) {
+    public static EncodePreview of(GuiRecipe<?> gui, int recipeIndex, EncodeRecipe.Variant variant, byte[] preferred) {
         if (gui == null) return null;
         IRecipeHandler current = gui.getHandler();
         if (current == null) return null;
@@ -98,25 +101,55 @@ public final class EncodePreview {
             PREVIEWS.clear();
         }
         EncodeRecipe.Variant mode = variant == null ? EncodeRecipe.Variant.PLAIN : variant;
-        Long key = key(mode, recipeIndex);
+        Long key = key(mode, recipeIndex, preferred);
         if (PREVIEWS.containsKey(key)) return PREVIEWS.get(key);
-        EncodePreview preview = compute(current, recipeIndex, mode);
+        EncodePreview preview = compute(current, recipeIndex, mode, preferred);
         PREVIEWS.put(key, preview);
         return preview;
     }
 
-    private static long key(EncodeRecipe.Variant variant, int recipeIndex) {
-        return ((long) variant.ordinal() << 32) | (recipeIndex & 0xFFFFFFFFL);
+    /**
+     * The cache key of one preview: the variant, the page, and a fingerprint of the chosen alternatives.
+     *
+     * <p>
+     * The last part is what makes the preview follow the switch: turning the option on, or a page whose chosen
+     * alternatives change, has to read the page again instead of showing the previous answer for half a second.
+     * </p>
+     */
+    private static long key(EncodeRecipe.Variant variant, int recipeIndex, byte[] preferred) {
+        long fingerprint = 0xCBF29CE484222325L;
+        if (preferred != null) for (byte chosen : preferred) {
+            fingerprint ^= chosen;
+            fingerprint *= 0x100000001B3L;
+        }
+        return ((long) variant.ordinal() & 0xFFL) << 56 | (fingerprint & 0xFFFFFFL) << 32 | (recipeIndex & 0xFFFFFFFFL);
     }
 
-    private static EncodePreview compute(IRecipeHandler handler, int recipeIndex, EncodeRecipe.Variant variant) {
+    private static EncodePreview compute(IRecipeHandler handler, int recipeIndex, EncodeRecipe.Variant variant,
+        byte[] preferred) {
         EncodeRecipe draft;
         try {
             draft = NeiRecipeReader.read(handler, recipeIndex, variant);
             if (draft == null || !draft.isEncodable()) return null;
+            applyPreferred(draft, preferred);
             return new EncodePreview(draft);
         } catch (RuntimeException | LinkageError unreadable) {
             return null;
+        }
+    }
+
+    /** Replaces the ingredients the server chose, exactly as it does before encoding, so the preview cannot lie. */
+    private static void applyPreferred(EncodeRecipe draft, byte[] preferred) {
+        if (preferred == null || preferred.length == 0) return;
+        int count = Math.min(preferred.length, draft.inputs.size());
+        for (int index = 0; index < count; index++) {
+            int chosen = preferred[index];
+            if (chosen < 0 || index >= draft.inputCandidates.size()) continue;
+            List<DraftStack> candidates = draft.inputCandidates.get(index);
+            if (chosen >= candidates.size()) continue;
+            DraftStack stack = candidates.get(chosen);
+            if (stack == null || stack.isEmpty()) continue;
+            draft.inputs.set(index, stack);
         }
     }
 

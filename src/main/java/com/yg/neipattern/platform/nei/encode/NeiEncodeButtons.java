@@ -98,23 +98,25 @@ public final class NeiEncodeButtons {
             Point origin = gui.getRecipePosition(index);
             if (origin == null || origin.x == 0 && origin.y == 0) continue;
             PageDescriptor page = PageDescriptors.of(gui, index, variant);
+            boolean markIngredients = index == mouseOver;
+            // Registering a descriptor that had to be trimmed rewrites its own key, so the key every answer below is
+            // looked up with is read after the registration, not before it.
+            NeiEncodeClient.want(page == null ? PatternSignature.NONE : page.key, page, markIngredients);
             long pageKey = page == null ? PatternSignature.NONE : page.key;
+            int pageWidth = info == null ? 0 : info.getWidth();
+            int pageHeight = info == null ? 0 : info.getHeight();
+            // The alternative the server picked is what a click encodes, so the page shows it too: without that, a page
+            // cycling through an ingredient the network cannot make would give the switch nothing to show.
+            if (page != null && EncodeSettings.craftableFirst()) {
+                PreferredStacks
+                    .draw(origin.x, origin.y, page, NeiEncodeClient.preferred(pageKey), pageWidth, pageHeight);
+            }
             // The ingredients are marked only while the pointer rests on this page's own encode button: a page that is
             // merely on screen stays unmarked, and the mark cannot blink because nothing about it depends on time.
-            boolean markIngredients = index == mouseOver;
-            boolean present = NeiEncodeClient.present(pageKey);
-            // Asked every frame: the client keeps the last answer while it is fresh and re-checks it afterwards. Asking
-            // only while the button was white would leave a blue one blue forever, even after the pattern was removed.
-            NeiEncodeClient.want(pageKey, page, markIngredients);
             if (markIngredients && page != null && EncodeSettings.highlight()) {
-                SlotHighlights.draw(
-                    origin.x,
-                    origin.y,
-                    page,
-                    NeiEncodeClient.mask(pageKey),
-                    info == null ? 0 : info.getWidth(),
-                    info == null ? 0 : info.getHeight());
+                SlotHighlights.draw(origin.x, origin.y, page, NeiEncodeClient.mask(pageKey), pageWidth, pageHeight);
             }
+            boolean present = NeiEncodeClient.present(pageKey);
             int x = origin.x + ANCHOR_X, y = origin.y + anchorY;
             if (index == mouseOver) hovered = new Hover(gui, index, variant);
             drawButton(x, y, present);
@@ -143,17 +145,24 @@ public final class NeiEncodeButtons {
             return true;
         }
         PageDescriptor page = PageDescriptors.of(gui, index, variant);
+        // Register the descriptor first, so the server applies the same representative choice the page already shows.
+        // Both messages travel on one channel, in order.
+        NeiEncodeClient.want(page == null ? PatternSignature.NONE : page.key, page, true);
+        // A descriptor that had to be trimmed rewrites its key; the request must carry the key the server kept.
         long pageKey = page == null ? PatternSignature.NONE : page.key;
-        // Register the descriptor first, so the server applies the same representative choice the colour already
-        // answered with. Both messages travel on one channel, in order.
-        NeiEncodeClient.want(pageKey, page, true);
-        NeiEncodeClient
-            .send(draft, Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT), pageKey);
+        // Uploading is what a plain click does; Shift is the way to hold it back to a pattern in hand. The two
+        // modifiers do not interfere: Ctrl only decides the shape of the recipe, so Ctrl+Shift writes the circuit
+        // variant and still leaves the upload out.
+        NeiEncodeClient.send(draft, !shiftDown(), pageKey);
         return true;
     }
 
     private static boolean ctrlDown() {
         return Keyboard.isKeyDown(Keyboard.KEY_LCONTROL) || Keyboard.isKeyDown(Keyboard.KEY_RCONTROL);
+    }
+
+    private static boolean shiftDown() {
+        return Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT);
     }
 
     /**
@@ -172,14 +181,20 @@ public final class NeiEncodeButtons {
      * The toolkit answers for itself: carrying it in the inventory, a baubles slot or Tinker's armour slots is what
      * makes the mode readable, and mode 0 (disabled) is indistinguishable from not carrying it.
      * </p>
+     *
+     * <p>
+     * Both of its working modes mean the same thing here. A page whose inputs are kept instead of consumed has those
+     * inputs replaced by the circuits that stand for them; a page with nothing to replace gets one empty circuit
+     * instead, which is how a machine is told to clear the configuration the previous pattern left behind. GregTech
+     * pages are processing recipes, so this never reaches a crafting grid.
+     * </p>
      */
     public static EncodeRecipe.Variant circuitsVariant() {
         if (!Config.neiEncodeProgrammingCircuit || !ProgrammingToolkit.isAvailable()) return EncodeRecipe.Variant.PLAIN;
         switch (ProgrammingToolkit.mode()) {
             case ProgrammingToolkit.CONVERT:
-                return EncodeRecipe.Variant.CIRCUITS;
             case ProgrammingToolkit.CONVERT_AND_RESET:
-                return EncodeRecipe.Variant.CIRCUITS_WITH_RESET;
+                return EncodeRecipe.Variant.CIRCUITS;
             default:
                 return EncodeRecipe.Variant.PLAIN;
         }

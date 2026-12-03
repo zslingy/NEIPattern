@@ -100,6 +100,11 @@ public final class PagePresence {
         public boolean present;
         /** Per-slot "some alternative can be made", inputs first then outputs; null when not asked for. */
         public long[] mask;
+        /**
+         * Per input slot, the index of the alternative the page should show and encode with, or {@code -1}; null when
+         * the option is off or the network holds no pattern at all.
+         */
+        public byte[] preferred;
     }
 
     public static Answer answer(EntityPlayerMP player, long key, boolean refine, boolean craftableFirst,
@@ -118,7 +123,19 @@ public final class PagePresence {
         // representative the page is not drawing at this moment.
         if (!result.present && !refine) result.present = anyRepresentative(page, catalog);
         if (wantMask) result.mask = mask(page, catalog);
+        // The client draws this alternative in the slot and a click encodes it, so the choice is made once, here.
+        if (craftableFirst) result.preferred = preferred(page.inputs, catalog);
         return result;
+    }
+
+    /** One byte per ingredient slot: the alternative to draw and encode, or {@link EncodePolicy#NONE}. */
+    private static byte[] preferred(List<PageDescriptor.Slot> slots, PatternPresence.Catalog catalog) {
+        byte[] preferred = new byte[slots.size()];
+        for (int index = 0; index < preferred.length; index++) {
+            int chosen = EncodePolicy.preferredIndex(slots.get(index), catalog, true);
+            preferred[index] = chosen < 0 || chosen > Byte.MAX_VALUE ? (byte) EncodePolicy.NONE : (byte) chosen;
+        }
+        return preferred;
     }
 
     private static List<DraftStack> chosen(List<PageDescriptor.Slot> slots, PatternPresence.Catalog catalog,

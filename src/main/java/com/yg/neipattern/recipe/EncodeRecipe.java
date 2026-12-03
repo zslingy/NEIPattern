@@ -62,24 +62,21 @@ public final class EncodeRecipe {
      * <p>
      * A GregTech page marks an input that the recipe keeps instead of consuming; drawing it as a consumed stack is what
      * a pattern can express on its own, and a programming circuit is what makes the machine use the right one. The
-     * circuit variants exist for players who carry the toolkit that asks for them.
+     * circuit variant exists for players who carry the toolkit that asks for it.
      * </p>
      */
     public enum Variant {
 
         /** The page as NEI draws it; a not-consumed input is written as a consumed stack of one. */
         PLAIN,
-        /** A not-consumed input becomes the programming circuit that stands for it. */
-        CIRCUITS,
-        /** The same, plus an empty reset circuit when the page has no not-consumed input at all. */
-        CIRCUITS_WITH_RESET;
+        /**
+         * A not-consumed input becomes the programming circuit that stands for it; a page with none of them gets one
+         * empty reset circuit instead, so the machine clears whatever the previous pattern configured.
+         */
+        CIRCUITS;
 
         public boolean circuits() {
             return this != PLAIN;
-        }
-
-        public boolean resetWhenNone() {
-            return this == CIRCUITS_WITH_RESET;
         }
     }
 

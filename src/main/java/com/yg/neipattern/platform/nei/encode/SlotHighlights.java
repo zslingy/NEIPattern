@@ -61,6 +61,7 @@ public final class SlotHighlights {
 
     /** One cell, and only when the slot actually sits on the page. */
     private static void wash(int originX, int originY, PageDescriptor.Slot slot, int pageWidth, int pageHeight) {
+        if (!slot.placed) return;
         if (slot.relx < 0 || slot.rely < 0) return;
         if (pageWidth > 0 && slot.relx + SLOT_SIZE > pageWidth) return;
         if (pageHeight > 0 && slot.rely + SLOT_SIZE > pageHeight) return;

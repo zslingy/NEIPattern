@@ -44,6 +44,8 @@ public final class NeiEncodeClient {
     private static final Map<Long, Answer> PRESENCE = new ConcurrentHashMap<>();
     /** Highlight mask per page key, valid only while fresh. */
     private static final Map<Long, Mask> MASKS = new ConcurrentHashMap<>();
+    /** Per page key, the alternative each ingredient slot should show and encode with. */
+    private static final Map<Long, byte[]> PREFERRED = new ConcurrentHashMap<>();
     /** Pages on screen whose answer is still unknown, in the order they were first seen. */
     private static final Map<Long, boolean[]> WANTED = new LinkedHashMap<>();
     /** The descriptor last registered with the server, per page key. */
@@ -225,6 +227,24 @@ public final class NeiEncodeClient {
     }
 
     /**
+     * The per-slot chosen alternative for one page, or null when the server has not answered for it.
+     *
+     * <p>
+     * One byte per ingredient slot: the index into the page's own list of alternatives that the network can make, or
+     * {@code -1} for a slot that keeps what NEI is drawing. The page draws it, the preview shows it and a click encodes
+     * it, so all three agree.
+     * </p>
+     */
+    public static byte[] preferred(long pageKey) {
+        byte[] preferred = PREFERRED.get(pageKey);
+        if (preferred == null) {
+            PageDescriptor page = PageDescriptors.cached(pageKey);
+            if (page != null) preferred = PREFERRED.get(page.baseKey());
+        }
+        return preferred;
+    }
+
+    /**
      * Marks a page as worth asking about, and registers its descriptor when the server has not seen this key yet.
      *
      * @param hovered whether the mouse is over this page, which is when the highlight mask is worth asking for
@@ -241,10 +261,11 @@ public final class NeiEncodeClient {
         else if (hovered) flags[0] = true;
     }
 
-    /** Forgets every colour and highlight answer, e.g. when a switch that changes the question is flipped. */
+    /** Forgets every colour, highlight and alternative answer, e.g. when a switch that changes the question flips. */
     public static void invalidateAnswers() {
         PRESENCE.clear();
         MASKS.clear();
+        PREFERRED.clear();
         WANTED.clear();
     }
 
@@ -316,6 +337,7 @@ public final class NeiEncodeClient {
             copy.rely = slot.rely;
             copy.width = slot.width;
             copy.height = slot.height;
+            copy.placed = slot.placed;
             copy.candidates.addAll(slot.candidates);
             to.add(copy);
         }
@@ -334,6 +356,7 @@ public final class NeiEncodeClient {
             if (PRESENCE.size() > MAX_ANSWERS) PRESENCE.clear();
             for (int index = 0; index < count; index++) {
                 long key = asked[index];
+                applyPreferred(key, reply, index);
                 if (known == null || index >= known.length || !known[index]) {
                     // The server has no descriptor for this key: it was dropped, or the client restarted. Send it
                     // again and ask once more instead of leaving the button white for good.
@@ -364,6 +387,29 @@ public final class NeiEncodeClient {
                 if (page != null) MASKS.putIfAbsent(page.baseKey(), mask);
             }
         }
+    }
+
+    /**
+     * Stores the alternative list of one asked page, or drops it when the answer carried none.
+     *
+     * <p>
+     * The list depends only on which alternatives a slot offers, never on which one NEI is cycling through, so it is
+     * also filed under the key without the cycling: the page keeps showing the craftable representative while NEI
+     * rotates the group underneath it.
+     * </p>
+     */
+    private static void applyPreferred(long key, NeiEncodePackets.PresenceReply reply, int index) {
+        byte[] chosen = reply.hasPreferred && reply.preferred != null && index < reply.preferred.length
+            ? reply.preferred[index]
+            : null;
+        if (chosen == null || chosen.length == 0) {
+            PREFERRED.remove(key);
+            return;
+        }
+        if (PREFERRED.size() > MAX_ANSWERS) PREFERRED.clear();
+        PREFERRED.put(key, chosen);
+        PageDescriptor page = PageDescriptors.cached(key);
+        if (page != null) PREFERRED.putIfAbsent(page.baseKey(), chosen);
     }
 
     private static void askPresence() {

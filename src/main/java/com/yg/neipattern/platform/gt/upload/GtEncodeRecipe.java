@@ -48,10 +48,11 @@ public final class GtEncodeRecipe {
      * <p>
      * A slot marked "not consumed" carries no count: GregTech draws it with a zero-sized stack, which a pattern can
      * only
-     * reproduce as a consumed stack of one. The circuit variants write the circuit that stands for the item instead, so
-     * the machine receives the configuration it needs and the item itself stays wherever the player keeps it. The reset
-     * variant also prepends an empty circuit when the page converts nothing, which is how a machine is told to clear
-     * the configuration a previous pattern left behind.
+     * reproduce as a consumed stack of one. The circuit variant writes the circuit that stands for the item instead, so
+     * the machine receives the configuration it needs and the item itself stays wherever the player keeps it. A page
+     * with no such input gets one empty circuit instead, which is how a machine is told to clear the configuration a
+     * previous pattern left behind. GregTech pages are processing recipes, so the empty circuit is only ever added to a
+     * processing pattern, never to a crafting grid.
      * </p>
      */
     public static EncodeRecipe read(IRecipeHandler handler, int recipeIndex, EncodeRecipe.Variant variant) {
@@ -77,16 +78,19 @@ public final class GtEncodeRecipe {
                 convertedSlot ? java.util.Collections.singletonList(stack) : PositionedStacks.candidatesOf(positioned));
             draft.inputRects.add(rect(positioned));
         }
-        if (mode.resetWhenNone() && !draft.converted && draft.inputs.size() < EncodeRecipe.MAX_INPUTS) {
+        if (mode.circuits() && !draft.converted && draft.inputs.size() < EncodeRecipe.MAX_INPUTS) {
             ItemStack reset = ProgrammingCircuit.empty();
             if (reset != null) {
                 DraftStack stack = DraftStack.ofItem(reset);
                 draft.inputs.add(0, stack);
                 draft.inputCandidates.add(0, java.util.Collections.singletonList(stack));
-                draft.inputRects.add(0, new int[] { 0, 0, 1, 1 });
+                // The page draws no slot for it, so it stays unplaced and the highlight skips it.
+                draft.inputRects.add(0, null);
                 draft.converted = true;
             }
         }
+        List<PositionedStack> outputSlots = cached.mOutputs;
+        boolean[] usedOutputs = outputSlots == null ? null : new boolean[outputSlots.size()];
         if (recipe.mOutputs != null) for (int index = 0; index < recipe.mOutputs.length; index++) {
             if (draft.outputs.size() >= EncodeRecipe.MAX_OUTPUTS) break;
             ItemStack output = recipe.mOutputs[index];
@@ -95,7 +99,7 @@ public final class GtEncodeRecipe {
             DraftStack stack = DraftStack.ofItem(output);
             draft.outputs.add(stack);
             draft.outputCandidates.add(java.util.Collections.singletonList(stack));
-            draft.outputRects.add(new int[] { 0, 0, 1, 1 });
+            draft.outputRects.add(outputRect(outputSlots, usedOutputs, output, null));
         }
         if (recipe.mFluidOutputs != null) for (int index = 0; index < recipe.mFluidOutputs.length; index++) {
             if (draft.outputs.size() >= EncodeRecipe.MAX_OUTPUTS) break;
@@ -105,13 +109,50 @@ public final class GtEncodeRecipe {
             DraftStack stack = DraftStack.ofFluid(output);
             draft.outputs.add(stack);
             draft.outputCandidates.add(java.util.Collections.singletonList(stack));
-            draft.outputRects.add(new int[] { 0, 0, 1, 1 });
+            draft.outputRects.add(outputRect(outputSlots, usedOutputs, null, output));
         }
         return draft.isEncodable() ? draft : null;
     }
 
+    /**
+     * Where the page draws one product, or null when it does not draw it.
+     *
+     * <p>
+     * Products are read from the recipe, which is the only place that says whether one is guaranteed, but only the
+     * page's own output slots know where each one is drawn. A slot is matched by what it shows and not by its count:
+     * the page limits a drawn stack to what its cell can hold, so the recipe's number and the drawn one rarely agree.
+     * A product with no slot of its own - an output that overflowed the window, or a fluid the handler draws outside
+     * the slot list - keeps no position at all, and the highlight then leaves it alone rather than painting it onto the
+     * page's top-left corner.
+     * </p>
+     *
+     * @param used slots already claimed by an earlier product, so two identical products take two different cells
+     */
+    private static int[] outputRect(List<PositionedStack> slots, boolean[] used, ItemStack product,
+        FluidStack productFluid) {
+        if (slots == null || used == null) return null;
+        for (int index = 0; index < slots.size(); index++) {
+            if (used[index] || !shows(slots.get(index), product, productFluid)) continue;
+            used[index] = true;
+            return rect(slots.get(index));
+        }
+        return null;
+    }
+
+    /** Whether one page slot draws this product, ignoring the count as the cell shows it. */
+    private static boolean shows(PositionedStack slot, ItemStack product, FluidStack productFluid) {
+        ItemStack drawn = PositionedStacks.shown(slot);
+        if (drawn == null) return false;
+        FluidStack fluid = PositionedStacks.fluidOf(drawn);
+        if (productFluid != null) return fluid != null && fluid.getFluid() == productFluid.getFluid();
+        return fluid == null && product != null
+            && drawn.getItem() == product.getItem()
+            && drawn.getItemDamage() == product.getItemDamage()
+            && ItemStack.areItemStackTagsEqual(drawn, product);
+    }
+
     private static int[] rect(PositionedStack positioned) {
-        if (positioned == null) return new int[] { 0, 0, 1, 1 };
+        if (positioned == null) return null;
         return new int[] { positioned.relx, positioned.rely, Math.max(1, positioned.width),
             Math.max(1, positioned.height) };
     }

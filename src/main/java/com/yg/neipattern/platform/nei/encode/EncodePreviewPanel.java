@@ -94,18 +94,21 @@ public final class EncodePreviewPanel {
             note("no encode button under the mouse");
             return;
         }
-        EncodePreview preview = EncodePreview.of(hover.gui, hover.index, hover.variant);
-        if (preview == null) {
-            note("page could not be read as a pattern");
-            return;
-        }
-        if (preview.inputs.isEmpty() && preview.outputs.isEmpty()) {
-            note("pattern is empty");
-            return;
-        }
-        note("preview drawn");
         try {
             PageDescriptor page = PageDescriptors.of(hover.gui, hover.index, hover.variant);
+            // The alternatives the page is showing instead of NEI's cycling: a click encodes those, so the preview must
+            // not show the ones the page had before the switch was answered.
+            byte[] preferred = page == null ? null : NeiEncodeClient.preferred(page.key);
+            EncodePreview preview = EncodePreview.of(hover.gui, hover.index, hover.variant, preferred);
+            if (preview == null) {
+                note("page could not be read as a pattern");
+                return;
+            }
+            if (preview.inputs.isEmpty() && preview.outputs.isEmpty()) {
+                note("pattern is empty");
+                return;
+            }
+            note("preview drawn");
             boolean present = page != null && NeiEncodeClient.present(page.key);
             render(window, preview, mouseX, mouseY, present, textLines(present, hover));
         } catch (RuntimeException | LinkageError broken) {
@@ -235,23 +238,20 @@ public final class EncodePreviewPanel {
      * The Ctrl line for this page, or null when the gesture would write the same pattern anyway.
      *
      * <p>
-     * The wording follows the toolkit's mode rather than what this one page did: "add an empty circuit when there is no
-     * NC input" is a property of the mode, and a page that already has such an input still belongs to it.
+     * One wording whether Ctrl is held or not: the gesture now does one thing only - write the page with programming
+     * circuits, adding an empty one when there is nothing to convert - so a second line about what is currently held
+     * would only repeat the first.
      * </p>
      */
     private static String circuitHint(NeiEncodeButtons.Hover hover) {
         if (hover == null) return null;
         EncodeRecipe.Variant wanted = NeiEncodeButtons.circuitsVariant();
         if (wanted == EncodeRecipe.Variant.PLAIN) return null;
-        EncodePreview circuits = EncodePreview.of(hover.gui, hover.index, wanted);
+        EncodePreview circuits = EncodePreview.of(hover.gui, hover.index, wanted, null);
         if (circuits == null || !circuits.converted) return null;
         boolean active = hover.variant != EncodeRecipe.Variant.PLAIN;
-        boolean reset = wanted == EncodeRecipe.Variant.CIRCUITS_WITH_RESET;
-        String key;
-        if (active)
-            key = reset ? "nei.neipattern.encode.tooltip.ctrl.held.reset" : "nei.neipattern.encode.tooltip.ctrl.held";
-        else key = reset ? "nei.neipattern.encode.tooltip.ctrl.reset" : "nei.neipattern.encode.tooltip.ctrl";
-        return (active ? EnumChatFormatting.AQUA : EnumChatFormatting.GRAY) + translate(key);
+        return (active ? EnumChatFormatting.AQUA : EnumChatFormatting.GRAY)
+            + translate("nei.neipattern.encode.tooltip.ctrl");
     }
 
     private static void drawLines(FontRenderer font, int left, int top, int width, int height, List<String> lines) {

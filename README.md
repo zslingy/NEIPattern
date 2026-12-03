@@ -4,7 +4,7 @@ Minecraft 1.7.10 · GT New Horizons · Applied Energistics 2 的**样板上传 +
 
 在 AE2 图案终端上多出两个按钮：打开目标列表、自动上传。样板编码后不必手动跑去插机器，直接从终端投递到 ME 网络里的接收端，并在界面上核对路线、绑定接收端、撤回上一次上传。
 
-在 NEI 配方页上多出一个小按钮：点一下就把这条配方编码成 AE2 样板（不需要开着图案终端），Shift + 点击则在编码后直接上传到匹配的接收端。
+在 NEI 配方页上多出一个小按钮：点一下就把这条配方编码成 AE2 样板并上传到匹配的接收端（不需要开着图案终端），Shift + 点击则只编码、不上传。
 
 本模组由 [GTNH-ECO (neoecoae)](https://github.com/Yang120231/GTNH-ECO-1.7.10) 的样板上传功能剥离而来，按 GPL-3.0 发布。
 
@@ -12,8 +12,8 @@ Minecraft 1.7.10 · GT New Horizons · Applied Energistics 2 的**样板上传 +
 
 | 操作 | 结果 |
 | --- | --- |
-| 点击配方页面右侧的小按钮（在 NEI 的「合成表覆盖」「收藏」两个按钮上方） | 编码成样板，放进玩家背包（背包满则掉在脚下） |
-| Shift + 点击 | 编码后立刻上传到 ME 网络上匹配的接收端 |
+| 点击配方页面右侧的小按钮（在 NEI 的「合成表覆盖」「收藏」两个按钮上方） | 编码成样板，并立刻上传到 ME 网络上匹配的接收端 |
+| Shift + 点击 | 只编码，不上传：样板放进玩家背包（背包满则掉在脚下） |
 
 - **不需要开着图案终端**：服务端用 `PatternEncodingHelper` 驱动一个临时终端来编码，空白样板按「图案终端的空白槽 → 玩家背包 → ME 网络」的顺序取用，取不到就不消耗任何东西。
 - **GT 机器配方**直接读页面背后的 `GTRecipe`（物品、流体、必得产物一次读全，电路照页面所示保留）；其他模组与工作台配方读 NEI 页面上的槽位。
@@ -61,7 +61,7 @@ NEI 配方页按钮走的是同一条匹配链路，只是入口不同：
 1. `NeiPatternEncodeMixin` 在 `GuiRecipe` 上画出按钮、吃掉点击，并把这一页读成「物品/流体槽位 + 配方来源」。
 2. 客户端按 8 行一片切包发出（1.7.10 自定义包上限 32 KiB），服务端收齐整条请求才动手。
 3. 服务端用临时图案终端调用 AE2 自己的 `PatternEncodingHelper.encode`，成功后才会真正扣掉那张空白样板。
-4. 非 Shift 直接把样板给玩家；Shift 复用终端的选路逻辑（`Ae2UploadDiscovery` → `PatternTargetSelector` → `PatternTransfer`）写入接收端，失败也保证样板不会凭空消失。
+4. 点击默认复用终端的选路逻辑（`Ae2UploadDiscovery` → `PatternTargetSelector` → `PatternTransfer`）写入接收端；按住 Shift 则直接把样板给玩家。两条路都保证样板不会凭空消失。
 
 ## 与 Neo ECO AE Extension 共存
 

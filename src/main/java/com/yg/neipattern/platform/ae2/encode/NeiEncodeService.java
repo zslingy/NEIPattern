@@ -8,6 +8,7 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.item.ItemStack;
 
+import com.yg.neipattern.NEIPattern;
 import com.yg.neipattern.crafting.upload.PatternUploadTarget;
 import com.yg.neipattern.platform.network.NeiEncodePackets;
 import com.yg.neipattern.recipe.EncodeRecipe;
@@ -62,10 +63,10 @@ public final class NeiEncodeService {
             reply(player, sequence, NeiEncodePackets.STATUS_ERROR, ERROR_NO_PERMISSION);
             return;
         }
-        // The page's alternatives decide which representative is written, exactly as the button predicted the colour.
+        // The page's alternatives decide which representative is written, exactly as the page is drawing it.
         boolean craftableFirst = (flags & NeiEncodePackets.FLAG_CRAFTABLE_FIRST) != 0;
         PageDescriptor page = PagePresence.page(player, pageKey);
-        if (page != null) EncodePolicy.apply(draft, page, PatternPresence.catalog(player), craftableFirst);
+        if (page != null) report(EncodePolicy.apply(draft, page, PatternPresence.catalog(player), craftableFirst));
         // A terminal beside the player outranks the client's copy of its switches: the terminal is the one that will be
         // used to write patterns by hand, so both paths must agree even if a sync packet is still in flight.
         TerminalOptions.Values terminal = TerminalOptions.read(player);
@@ -107,6 +108,22 @@ public final class NeiEncodeService {
         result.z = target.z();
         result.signature = signature;
         NeiEncodePackets.result(player, result);
+    }
+
+    /**
+     * Records that the pattern was written with an ingredient the page was not drawing at that moment.
+     *
+     * <p>
+     * This is the only part of the switch that a player cannot see by looking at the pattern afterwards - the pattern
+     * simply holds a different item - so the log keeps one line per encode that changed something, which is also what
+     * makes "the switch did nothing" answerable from a log instead of from memory.
+     * </p>
+     */
+    private static void report(int replaced) {
+        if (replaced <= 0) return;
+        NEIPattern.LOG.info(
+            "NEI encode: wrote {} ingredient(s) the page was not drawing, chosen because the network can make them",
+            replaced);
     }
 
     /** Gives the new pattern to the player and returns the extra chat key when it had to be dropped instead. */

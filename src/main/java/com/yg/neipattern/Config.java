@@ -29,8 +29,8 @@ public class Config {
     public static boolean neiEncodePreview = true;
 
     /**
-     * Let a carried Programmable Hatches toolkit (MK.II) turn the inputs a GregTech recipe keeps into programming
-     * circuits while Ctrl is held.
+     * Let a carried Programmable Hatches toolkit (MK.II) write a GregTech page with programming circuits while Ctrl is
+     * held: kept inputs become the circuits that stand for them, and a page without any gets one empty reset circuit.
      */
     public static boolean neiEncodeProgrammingCircuit = true;
 
@@ -84,10 +84,11 @@ public class Config {
             "neiEncodeProgrammingCircuit",
             CATEGORY_ENCODE,
             neiEncodeProgrammingCircuit,
-            "While Ctrl is held, a carried Programmable Hatches toolkit MK.II replaces the inputs a GregTech recipe keeps "
-                + "(the ones NEI badges \"NC\") with the programming circuits that stand for them. Mode 1 converts them, "
-                + "mode 2 also adds an empty reset circuit when the page has none. Ctrl+Shift uploads the converted "
-                + "pattern.");
+            "While Ctrl is held, a carried Programmable Hatches toolkit MK.II writes the page with programming circuits: "
+                + "the inputs a GregTech recipe keeps (the ones NEI badges \"NC\") become the circuits that stand for "
+                + "them, and a page with none of them gets one empty reset circuit instead. GregTech pages are "
+                + "processing recipes, so this never reaches a crafting grid. Ctrl+Shift writes the converted "
+                + "pattern without uploading it.");
 
         if (configuration.hasChanged()) {
             configuration.save();

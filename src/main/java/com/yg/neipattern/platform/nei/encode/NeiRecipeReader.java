@@ -107,8 +107,9 @@ public final class NeiRecipeReader {
         draft.outputRects.add(rect(positioned));
     }
 
+    /** Null when the page gives no position, which keeps the slot unpainted instead of at the page origin. */
     private static int[] rect(PositionedStack positioned) {
-        if (positioned == null) return new int[] { 0, 0, 1, 1 };
+        if (positioned == null) return null;
         return new int[] { positioned.relx, positioned.rely, Math.max(1, positioned.width),
             Math.max(1, positioned.height) };
     }
@@ -162,7 +163,7 @@ public final class NeiRecipeReader {
         for (int slot = 0; slot < slots.length; slot++) {
             draft.inputs.add(slots[slot] == null ? DraftStack.empty() : slots[slot]);
             draft.inputCandidates.add(candidates[slot] == null ? new ArrayList<>() : candidates[slot]);
-            draft.inputRects.add(rects[slot] == null ? new int[] { 0, 0, 1, 1 } : rects[slot]);
+            draft.inputRects.add(rects[slot]);
         }
         return true;
     }

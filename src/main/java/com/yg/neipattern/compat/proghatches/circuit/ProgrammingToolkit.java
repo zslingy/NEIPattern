@@ -9,10 +9,14 @@ import cpw.mods.fml.common.Loader;
  *
  * <p>
  * The toolkit's mode is the item's damage value: {@code 0} disabled, {@code 1} turn the page's not-consumed inputs into
- * programming circuits, {@code 2} the same plus an empty reset circuit when the page has none. It only opens the
- * feature while the item is on the player: Programmable Hatches records the client tick it last saw the item tick, and
- * answers "carried" for ten ticks after that. That tick comes from the item's own update tick, which runs for the
- * player's inventory, the baubles slots and Tinker's armour slots, so all three places count as carrying it.
+ * programming circuits, {@code 2} the toolkit's own name for the same thing plus an empty reset circuit. NEIPattern
+ * treats both working modes alike - Ctrl always writes the page with circuits, adding the empty one when there is
+ * nothing to convert - so the mode only matters as an on/off switch here. It only opens the feature while the item is
+ * on
+ * the player: Programmable Hatches records the client tick it last saw the item tick, and answers "carried" for ten
+ * ticks
+ * after that. That tick comes from the item's own update tick, which runs for the player's inventory, the baubles slots
+ * and Tinker's armour slots, so all three places count as carrying it.
  * </p>
  *
  * <p>

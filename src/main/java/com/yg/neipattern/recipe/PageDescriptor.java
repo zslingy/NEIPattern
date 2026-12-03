@@ -43,11 +43,22 @@ public final class PageDescriptor {
         public final List<DraftStack> candidates = new ArrayList<>();
         /** Client-only placement as NEI draws it; never serialized, unused on the server. */
         public int relx, rely, width = 1, height = 1;
+        /**
+         * Whether the page actually draws this slot at {@link #relx}/{@link #rely}.
+         *
+         * <p>
+         * A slot whose position is unknown - GregTech reads its products from the recipe, not from the page, so a
+         * product the page does not draw has no position at all - must not be painted at the page origin, which is
+         * what a default {@code 0, 0} would do.
+         * </p>
+         */
+        public boolean placed;
 
         public Slot() {}
 
         Slot(DraftStack shown, List<DraftStack> candidates, int[] rect) {
             if (rect != null && rect.length >= 4) {
+                placed = true;
                 relx = rect[0];
                 rely = rect[1];
                 width = Math.max(1, rect[2]);

@@ -45,6 +45,9 @@ public final class NeiEncodePackets {
     /** The highlight mask is a fixed number of 64-bit words so its wire form cannot depend on the page's slot count. */
     public static final int MASK_WORDS = 2;
 
+    /** Wire cap for one page's preferred-alternative list; it never needs more than the ingredient count. */
+    public static final int MAX_PREFERRED_SLOTS = 128;
+
     /** Request flag bits. */
     public static final byte FLAG_REFINE = 1, FLAG_CRAFTABLE_FIRST = 2, FLAG_SUBSTITUTION = 4, FLAG_BE_SUBSTITUTION = 8;
 
@@ -368,7 +371,7 @@ public final class NeiEncodePackets {
         }
     }
 
-    /** The answer: one flag pair per asked page, plus the mask for the page the mouse was over. */
+    /** The answer: one flag pair per asked page, plus the mask and the preferred alternatives of the pages. */
     public static final class PresenceReply implements IMessage {
 
         public int sequence;
@@ -377,6 +380,9 @@ public final class NeiEncodePackets {
         public boolean[] known = new boolean[0];
         public boolean hasMask;
         public long[] mask = new long[2];
+        /** When true, one entry per asked page: the alternative each ingredient slot should show, or -1. */
+        public boolean hasPreferred;
+        public byte[][] preferred = new byte[0][];
 
         public PresenceReply() {}
 
@@ -395,6 +401,17 @@ public final class NeiEncodePackets {
             hasMask = buf.readBoolean();
             mask = new long[MASK_WORDS];
             if (hasMask) for (int index = 0; index < MASK_WORDS; index++) mask[index] = buf.readLong();
+            hasPreferred = buf.readBoolean();
+            if (!hasPreferred) return;
+            preferred = new byte[count][];
+            for (int index = 0; index < count; index++) {
+                int slots = buf.readUnsignedShort();
+                if (slots > MAX_PREFERRED_SLOTS)
+                    throw new IllegalArgumentException("Too many preferred slots: " + slots);
+                byte[] chosen = new byte[slots];
+                for (int slot = 0; slot < slots; slot++) chosen[slot] = buf.readByte();
+                preferred[index] = chosen;
+            }
         }
 
         @Override
@@ -412,6 +429,14 @@ public final class NeiEncodePackets {
             // writer can never disagree about its length.
             if (hasMask) for (int index = 0; index < MASK_WORDS; index++) {
                 buf.writeLong(mask == null || index >= mask.length ? 0L : mask[index]);
+            }
+            buf.writeBoolean(hasPreferred);
+            if (!hasPreferred) return;
+            for (int index = 0; index < count; index++) {
+                byte[] chosen = preferred != null && index < preferred.length ? preferred[index] : null;
+                int slots = chosen == null ? 0 : Math.min(chosen.length, MAX_PREFERRED_SLOTS);
+                buf.writeShort(slots);
+                for (int slot = 0; slot < slots; slot++) buf.writeByte(chosen[slot]);
             }
         }
     }
@@ -447,6 +472,8 @@ public final class NeiEncodePackets {
             reply.known = new boolean[keys.length];
             boolean refine = (flags & FLAG_REFINE) != 0;
             boolean craftableFirst = (flags & FLAG_CRAFTABLE_FIRST) != 0;
+            reply.hasPreferred = craftableFirst;
+            if (craftableFirst) reply.preferred = new byte[keys.length][];
             for (int index = 0; index < keys.length; index++) {
                 boolean wantMask = hovered == index;
                 PagePresence.Answer answer = PagePresence.answer(player, keys[index], refine, craftableFirst, wantMask);
@@ -456,6 +483,7 @@ public final class NeiEncodePackets {
                     reply.hasMask = true;
                     reply.mask = answer.mask;
                 }
+                if (craftableFirst) reply.preferred[index] = answer.preferred == null ? new byte[0] : answer.preferred;
             }
             presenceReply(player, reply);
         }
