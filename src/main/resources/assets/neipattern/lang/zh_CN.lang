@@ -227,3 +227,6 @@ nei.neipattern.option.substitution.off=样板不启用矿辞替换
 nei.neipattern.option.be_substitution.title=用作替换
 nei.neipattern.option.be_substitution.on=该样板可被其他配方当作替换
 nei.neipattern.option.be_substitution.off=该样板不可被其他配方当作替换
+nei.neipattern.option.pause_cycling.title=临时禁用配方轮询
+nei.neipattern.option.pause_cycling.on=鼠标停在编码按钮上时停止该页轮换，移开即恢复
+nei.neipattern.option.pause_cycling.off=配方页按 NEI 自己的节奏轮换，不做冻结

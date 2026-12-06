@@ -227,3 +227,6 @@ nei.neipattern.option.substitution.off=The pattern does not allow substitution
 nei.neipattern.option.be_substitution.title=Usable as substitution
 nei.neipattern.option.be_substitution.on=Other patterns may use this one as a substitute
 nei.neipattern.option.be_substitution.off=Other patterns may not use this one as a substitute
+nei.neipattern.option.pause_cycling.title=Pause cycling on hover
+nei.neipattern.option.pause_cycling.on=Stop this page cycling while the pointer is on the encode button
+nei.neipattern.option.pause_cycling.off=Let NEI cycle the page at its own pace

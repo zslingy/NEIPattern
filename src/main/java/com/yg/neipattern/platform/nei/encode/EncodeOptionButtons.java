@@ -32,8 +32,9 @@ import codechicken.nei.recipe.IRecipeHandler;
  * </p>
  *
  * <p>
- * The first three switches are this mod's own preferences about how a page is read and coloured; the last two are the
- * pattern terminal's own switches, so they follow the terminal the player has instead of remembering a separate value.
+ * The first four switches are this mod's own preferences about how a page is read, coloured and animated; the last two
+ * are the pattern terminal's own switches, so they follow the terminal the player has instead of remembering a separate
+ * value.
  * </p>
  */
 public final class EncodeOptionButtons {
@@ -43,7 +44,8 @@ public final class EncodeOptionButtons {
     private static final int BOTTOM_MARGIN = 4;
     /** Buttons left to right; the ids are {@link EncodeSettings}' own. */
     private static final byte[] ORDER = { EncodeSettings.REFINE, EncodeSettings.CRAFTABLE_FIRST,
-        EncodeSettings.HIGHLIGHT, EncodeSettings.SUBSTITUTION, EncodeSettings.BE_SUBSTITUTION };
+        EncodeSettings.HIGHLIGHT, EncodeSettings.SUBSTITUTION, EncodeSettings.BE_SUBSTITUTION,
+        EncodeSettings.PAUSE_CYCLING };
 
     private static final ResourceLocation ICONS = new ResourceLocation("neipattern", "textures/gui/encode_options.png");
 
@@ -340,6 +342,8 @@ public final class EncodeOptionButtons {
                 return "nei.neipattern.option.highlight.title";
             case EncodeSettings.SUBSTITUTION:
                 return "nei.neipattern.option.substitution.title";
+            case EncodeSettings.PAUSE_CYCLING:
+                return "nei.neipattern.option.pause_cycling.title";
             default:
                 return "nei.neipattern.option.be_substitution.title";
         }
@@ -355,6 +359,8 @@ public final class EncodeOptionButtons {
                 return "nei.neipattern.option.highlight";
             case EncodeSettings.SUBSTITUTION:
                 return "nei.neipattern.option.substitution";
+            case EncodeSettings.PAUSE_CYCLING:
+                return "nei.neipattern.option.pause_cycling";
             default:
                 return "nei.neipattern.option.be_substitution";
         }

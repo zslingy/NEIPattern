@@ -101,6 +101,11 @@ public final class NeiEncodePackets {
 
         public int sequence, part, parts;
         public boolean upload;
+        /**
+         * The page whose descriptor decides the ingredient representatives, and this client's switches. Both are
+         * serialized in part 0 only, so only that part's instance holds them: the handler reads them out of part 0 and
+         * never from whichever part happens to finish the request.
+         */
         public long pageKey;
         public byte flags;
         public final EncodeRecipe recipe = new EncodeRecipe();
@@ -163,28 +168,38 @@ public final class NeiEncodePackets {
         public IMessage onMessage(Request message, MessageContext context) {
             EntityPlayerMP player = context.getServerHandler().playerEntity;
             if (player == null) return null;
-            EncodeRecipe complete = assemble(player.getUniqueID(), message);
+            Assembled complete = assemble(player.getUniqueID(), message);
             if (complete == null) return null;
-            int sequence = message.sequence;
-            boolean upload = message.upload;
-            long pageKey = message.pageKey;
-            byte flags = message.flags;
             ServerTasks.captureSession()
-                .execute(() -> NeiEncodeService.handle(player, sequence, complete, upload, pageKey, flags));
+                .execute(
+                    () -> NeiEncodeService.handle(
+                        player,
+                        complete.sequence,
+                        complete.recipe,
+                        complete.upload,
+                        complete.pageKey,
+                        complete.flags));
             return null;
         }
 
-        /** Network thread: every part is appended here, and only a complete request leaves this method. */
-        private static EncodeRecipe assemble(UUID player, Request message) {
-            if (message.parts == 1) return message.recipe;
+        /**
+         * Network thread: every part is appended here, and only a complete request leaves this method.
+         *
+         * <p>
+         * The request finishes on its <em>last</em> part, while the page key and the switch flags travel only in part
+         * 0. Reading them from the finishing message therefore always yields the stream defaults, and a request that
+         * needs more than one payload loses both without a word: the server cannot find the page's descriptor and
+         * skips the representative choice. Every crafting page is such a request, because its fixed 3x3 grid never
+         * fits one part. They are carried out of part 0 instead, together with the rows.
+         * </p>
+         */
+        private static Assembled assemble(UUID player, Request message) {
+            if (message.parts == 1) return new Assembled(message);
             Partial partial = PARTIALS.computeIfAbsent(player, key -> new Partial());
             synchronized (partial) {
                 if (message.part == 0) {
-                    // Part 0 carries the route evidence, and its rows are already in this instance.
-                    partial.recipe = message.recipe;
-                    partial.sequence = message.sequence;
-                    partial.parts = message.parts;
-                    partial.received = 1;
+                    // Part 0 carries the route evidence and its rows, which are already in this instance.
+                    partial.reset(message);
                 } else {
                     if (partial.parts != message.parts || partial.sequence != message.sequence
                         || partial.received != message.part) {
@@ -198,7 +213,30 @@ public final class NeiEncodePackets {
                 if (partial.received < partial.parts) return null;
             }
             PARTIALS.remove(player);
-            return partial.recipe;
+            return partial.complete();
+        }
+    }
+
+    /** One assembled request: the rows, plus the fields only its first part carried. */
+    private static final class Assembled {
+
+        final EncodeRecipe recipe;
+        final int sequence;
+        final boolean upload;
+        final long pageKey;
+        final byte flags;
+
+        /** The single-part case, where the only message there is happens to be the first one. */
+        Assembled(Request single) {
+            this(single.recipe, single.sequence, single.upload, single.pageKey, single.flags);
+        }
+
+        Assembled(EncodeRecipe recipe, int sequence, boolean upload, long pageKey, byte flags) {
+            this.recipe = recipe;
+            this.sequence = sequence;
+            this.upload = upload;
+            this.pageKey = pageKey;
+            this.flags = flags;
         }
     }
 
@@ -206,6 +244,25 @@ public final class NeiEncodePackets {
 
         EncodeRecipe recipe = new EncodeRecipe();
         int sequence, parts, received;
+        boolean upload;
+        /** Only part 0 serializes these two, so the finishing part would hand back the stream defaults. */
+        long pageKey;
+        byte flags;
+
+        /** Starts a new request from its first part, which is the only one carrying the header and the two flags. */
+        void reset(Request first) {
+            recipe = first.recipe;
+            sequence = first.sequence;
+            parts = first.parts;
+            upload = first.upload;
+            pageKey = first.pageKey;
+            flags = first.flags;
+            received = 1;
+        }
+
+        Assembled complete() {
+            return new Assembled(recipe, sequence, upload, pageKey, flags);
+        }
     }
 
     public static final class Result implements IMessage {

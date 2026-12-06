@@ -14,20 +14,21 @@ import com.yg.neipattern.platform.ae2.encode.TerminalOptions;
 import com.yg.neipattern.platform.network.NeiEncodePackets;
 
 /**
- * The five switches drawn on a recipe page.
+ * The six switches drawn on a recipe page.
  *
  * <p>
- * The three page switches are this client's own preferences: whether the colour respects which alternative NEI is
- * cycling through, whether an ingredient the network can make should be preferred when encoding, and whether such
- * ingredients are highlighted on the page. The two terminal switches are not preferences at all - they mirror the
- * pattern terminal the player has, and only remember the last value so a page encoded without a terminal beside you
- * still behaves the way you left it.
+ * The four page switches are this client's own preferences: whether the colour respects which alternative NEI is
+ * cycling through, whether an ingredient the network can make should be preferred when encoding, whether such
+ * ingredients are highlighted on the page, and whether hovering the encode button stops the page from rotating. The
+ * two terminal switches are not preferences at all - they mirror the pattern terminal the player has, and only remember
+ * the last value so a page encoded without a terminal beside you still behaves the way you left it.
  * </p>
  */
 public final class EncodeSettings {
 
-    public static final byte REFINE = 0, CRAFTABLE_FIRST = 1, HIGHLIGHT = 2, SUBSTITUTION = 3, BE_SUBSTITUTION = 4;
-    public static final byte COUNT = 5;
+    public static final byte REFINE = 0, CRAFTABLE_FIRST = 1, HIGHLIGHT = 2, SUBSTITUTION = 3, BE_SUBSTITUTION = 4,
+        PAUSE_CYCLING = 5;
+    public static final byte COUNT = 6;
 
     private static final String FILE_NAME = "neipattern-client.properties";
     private static final String KEY_REFINE = "refineAlternatives";
@@ -35,6 +36,7 @@ public final class EncodeSettings {
     private static final String KEY_HIGHLIGHT = "highlightCraftable";
     private static final String KEY_SUBSTITUTION = "substitution";
     private static final String KEY_BE_SUBSTITUTION = "beSubstitution";
+    private static final String KEY_PAUSE_CYCLING = "pauseCyclingOnHover";
 
     /** Off by default: a page is blue as soon as the network holds it, whatever NEI is cycling through. */
     private static boolean refine;
@@ -42,6 +44,8 @@ public final class EncodeSettings {
     private static boolean highlight = true;
     private static boolean substitution;
     private static boolean beSubstitution;
+    /** On by default: hovering the encode button is the moment the page has to stop moving under the pointer. */
+    private static boolean pauseCycling = true;
     private static boolean loaded;
 
     private EncodeSettings() {}
@@ -61,6 +65,20 @@ public final class EncodeSettings {
         return highlight;
     }
 
+    /**
+     * Whether hovering the encode button freezes NEI's cycling of the page's alternative ingredients.
+     *
+     * <p>
+     * The point is not decoration: a page that keeps rotating while the pointer rests on its button shows one material
+     * and encodes another a moment later. Freezing it makes "what you see is what gets written" true without turning
+     * NEI's own setting on, which would also stop the page whenever the pointer happens to lie over an ingredient.
+     * </p>
+     */
+    public static boolean pauseCycling() {
+        load();
+        return pauseCycling;
+    }
+
     public static boolean on(byte button) {
         load();
         switch (button) {
@@ -74,6 +92,8 @@ public final class EncodeSettings {
                 return effective().substitution;
             case BE_SUBSTITUTION:
                 return effective().beSubstitution;
+            case PAUSE_CYCLING:
+                return pauseCycling;
             default:
                 return false;
         }
@@ -87,11 +107,12 @@ public final class EncodeSettings {
         return new TerminalOptions.Values(substitution, beSubstitution, false);
     }
 
-    /** All five states in one read, for a draw pass that asks about every button on the page. */
+    /** All six states in one read, in the order the row draws them: a draw pass asks about every button on the page. */
     public static boolean[] states() {
         load();
         TerminalOptions.Values values = effective();
-        return new boolean[] { refine, craftableFirst, highlight, values.substitution, values.beSubstitution };
+        return new boolean[] { refine, craftableFirst, highlight, values.substitution, values.beSubstitution,
+            pauseCycling };
     }
 
     public static void toggle(byte button) {
@@ -108,6 +129,11 @@ public final class EncodeSettings {
                 break;
             case HIGHLIGHT:
                 highlight = !highlight;
+                break;
+            case PAUSE_CYCLING:
+                pauseCycling = !pauseCycling;
+                // Nothing was asked of the server, so the only effect is on the next frame's freeze check: turning the
+                // switch off lets a page that is already frozen start cycling again at once.
                 break;
             case SUBSTITUTION:
                 toggleTerminal(button);
@@ -169,6 +195,7 @@ public final class EncodeSettings {
         craftableFirst = Boolean
             .parseBoolean(properties.getProperty(KEY_CRAFTABLE_FIRST, Boolean.toString(craftableFirst)));
         highlight = Boolean.parseBoolean(properties.getProperty(KEY_HIGHLIGHT, Boolean.toString(highlight)));
+        pauseCycling = Boolean.parseBoolean(properties.getProperty(KEY_PAUSE_CYCLING, Boolean.toString(pauseCycling)));
         substitution = Boolean.parseBoolean(properties.getProperty(KEY_SUBSTITUTION, Boolean.toString(substitution)));
         beSubstitution = Boolean
             .parseBoolean(properties.getProperty(KEY_BE_SUBSTITUTION, Boolean.toString(beSubstitution)));
@@ -181,6 +208,7 @@ public final class EncodeSettings {
         properties.setProperty(KEY_REFINE, Boolean.toString(refine));
         properties.setProperty(KEY_CRAFTABLE_FIRST, Boolean.toString(craftableFirst));
         properties.setProperty(KEY_HIGHLIGHT, Boolean.toString(highlight));
+        properties.setProperty(KEY_PAUSE_CYCLING, Boolean.toString(pauseCycling));
         properties.setProperty(KEY_SUBSTITUTION, Boolean.toString(substitution));
         properties.setProperty(KEY_BE_SUBSTITUTION, Boolean.toString(beSubstitution));
         File parent = file.getParentFile();

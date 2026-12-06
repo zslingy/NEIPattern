@@ -67,6 +67,7 @@ public final class NeiEncodeService {
         boolean craftableFirst = (flags & NeiEncodePackets.FLAG_CRAFTABLE_FIRST) != 0;
         PageDescriptor page = PagePresence.page(player, pageKey);
         if (page != null) report(EncodePolicy.apply(draft, page, PatternPresence.catalog(player), craftableFirst));
+        else if (craftableFirst) reportMissingPage(pageKey);
         // A terminal beside the player outranks the client's copy of its switches: the terminal is the one that will be
         // used to write patterns by hand, so both paths must agree even if a sync packet is still in flight.
         TerminalOptions.Values terminal = TerminalOptions.read(player);
@@ -124,6 +125,21 @@ public final class NeiEncodeService {
         NEIPattern.LOG.info(
             "NEI encode: wrote {} ingredient(s) the page was not drawing, chosen because the network can make them",
             replaced);
+    }
+
+    /**
+     * Records that the switch was on but the server held no descriptor for the page the request named.
+     *
+     * <p>
+     * Writing the page exactly as NEI cycles it is otherwise indistinguishable from "the network can make none of
+     * these alternatives" - both leave a plain-looking pattern behind - so a broken request needs a line of its own
+     * instead of looking like a recipe with nothing to prefer.
+     * </p>
+     */
+    private static void reportMissingPage(long pageKey) {
+        NEIPattern.LOG.info(
+            "NEI encode: no page descriptor for key {}; the pattern keeps the alternatives the page was drawing",
+            pageKey);
     }
 
     /** Gives the new pattern to the player and returns the extra chat key when it had to be dropped instead. */

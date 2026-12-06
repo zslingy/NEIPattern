@@ -40,6 +40,11 @@ import codechicken.nei.recipe.IRecipeHandler;
  * server, so hovering changes nothing but the pattern preview drawn at the pointer: the colour means one thing only. A
  * successful upload paints it blue at once and the next scan confirms it.
  * </p>
+ *
+ * <p>
+ * Hovering also publishes which page the pointer is on, which is what stops that page from cycling its "any of these"
+ * ingredients while the player is aiming at the button (see {@link RecipeCycleFreeze}).
+ * </p>
  */
 public final class NeiEncodeButtons {
 
@@ -87,11 +92,16 @@ public final class NeiEncodeButtons {
 
     public static void draw(GuiRecipe<?> gui, HandlerInfo info) {
         hovered = null;
+        // Cleared before any guard: a frame that cannot draw the buttons must not leave a page frozen.
+        RecipeCycleFreeze.publish(-1);
         if (!Config.neiEncodeButton || gui == null) return;
         IRecipeHandler handler = gui.getHandler();
         if (handler == null) return;
         int anchorY = anchorY(info);
         int mouseOver = hit(gui, anchorY);
+        // The page under the pointer stops rotating its alternatives from here on; NEI reads this on its own cycle
+        // boundary, which is also why a click can no longer land on an alternative the player was not looking at.
+        RecipeCycleFreeze.publish(mouseOver);
         EncodeRecipe.Variant variant = currentVariant();
         for (int index : indices(gui)) {
             if (!NeiRecipeReader.hasRecipe(handler, index)) continue;
